@@ -55,7 +55,7 @@ Screenshots live in the [screenshots](screenshots/) folder, each with a written 
 
 - **Popular with audio description** — the browse list of movies and shows confirmed to have AD, with the services that carry them.
 - **A title's verdict screen** — Ghosts (US): described on Paramount+, Pluto, and Prime Video, with all five seasons on Audio Vault.
-- **The episode tracker** — a season's episodes with checkboxes, for keeping your place in a show.
+- **The episode tracker** — the same title page, scrolled long: every season with its watched progress and controls for marking episodes as you go.
 
 ## Privacy
 
