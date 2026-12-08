@@ -1,0 +1,102 @@
+import Foundation
+
+enum BridgeError: Error {
+    case badSettings
+    case http(Int)
+    case unreachable
+}
+
+/// Talks to the AD Scout endpoints on the user's own self-hosted bridge.
+/// Patient timeouts: the bridge sometimes has to fetch and
+/// parse slow listing sites, so nothing here is in a hurry.
+struct BridgeClient {
+    var baseURLString: String
+    var key: String
+
+    private func makeSession(requestTimeout: TimeInterval, resourceTimeout: TimeInterval) -> URLSession {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = requestTimeout
+        config.timeoutIntervalForResource = resourceTimeout
+        config.waitsForConnectivity = true
+        return URLSession(configuration: config)
+    }
+
+    private var session: URLSession { makeSession(requestTimeout: 30, resourceTimeout: 90) }
+
+    /// The popular list's first-ever build server-side can
+    /// take up to a minute, so this session waits longer
+    /// before giving up. Later calls are cached bridge-side
+    /// and come back fast.
+    private var slowSession: URLSession { makeSession(requestTimeout: 90, resourceTimeout: 120) }
+
+    private func makeRequest(path: String, queryItems: [URLQueryItem]) throws -> URLRequest {
+        let trimmed = baseURLString.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard var components = URLComponents(string: trimmed + path) else {
+            throw BridgeError.badSettings
+        }
+        if !queryItems.isEmpty { components.queryItems = queryItems }
+        guard let url = components.url else { throw BridgeError.badSettings }
+        var request = URLRequest(url: url)
+        request.setValue(key, forHTTPHeaderField: "X-Bridge-Key")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+
+    private func get<T: Decodable>(path: String, queryItems: [URLQueryItem]) async throws -> T {
+        try await get(path: path, queryItems: queryItems, session: session)
+    }
+
+    private func get<T: Decodable>(path: String, queryItems: [URLQueryItem], session: URLSession) async throws -> T {
+        let request = try makeRequest(path: path, queryItems: queryItems)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw BridgeError.unreachable
+        }
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw BridgeError.http(http.statusCode)
+        }
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw BridgeError.unreachable
+        }
+    }
+
+    func search(query: String) async throws -> [SearchResultItem] {
+        let response: SearchResponse = try await get(
+            path: "/adscout/search",
+            queryItems: [URLQueryItem(name: "q", value: query)]
+        )
+        return response.results
+    }
+
+    func title(tmdbId: Int, type: String) async throws -> TitleVerdict {
+        return try await get(
+            path: "/adscout/title",
+            queryItems: [
+                URLQueryItem(name: "tmdbId", value: String(tmdbId)),
+                URLQueryItem(name: "type", value: type)
+            ]
+        )
+    }
+
+    func season(tmdbId: Int, season: Int) async throws -> SeasonResponse {
+        return try await get(
+            path: "/adscout/season",
+            queryItems: [
+                URLQueryItem(name: "tmdbId", value: String(tmdbId)),
+                URLQueryItem(name: "season", value: String(season))
+            ]
+        )
+    }
+
+    /// The most popular movies and shows confirmed to have
+    /// AD. Uses the slow session: the first-ever call can
+    /// take up to a minute while the bridge builds the list.
+    func popular() async throws -> PopularResponse {
+        return try await get(path: "/adscout/popular", queryItems: [], session: slowSession)
+    }
+}

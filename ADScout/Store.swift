@@ -1,0 +1,439 @@
+import Foundation
+
+/// All of AD Scout's state in one Codable JSON snapshot in
+/// Documents, following the same pattern as Dot Coach:
+/// tolerant decoding, atomic writes, one file (adscout.json).
+final class ScoutStore: ObservableObject {
+    @Published var watchlist: [WatchEntry] = []
+    @Published var watched: [WatchedEntry] = []
+    @Published var hits: [Hit] = []
+    /// Episode lists fetched from the bridge, keyed
+    /// "\(tmdbId)-\(season)", so Watched and Home can work
+    /// offline and episode names are on hand.
+    @Published var seasonCache: [String: SeasonResponse] = [:]
+    /// Last good popular-with-AD response, so the Popular
+    /// screen opens instantly while a fresh one loads.
+    @Published var popularCache: PopularResponse?
+    @Published var bridgeURL: String = ScoutStore.defaultBridgeURL
+    @Published var bridgeKey: String = ScoutStore.defaultBridgeKey
+    @Published var backgroundChecks: Bool = false
+    /// Set once the first background run has stored its
+    /// baseline, so it never notifies about old news.
+    @Published var backgroundBaselineDone: Bool = false
+
+    @Published var isChecking: Bool = false
+    /// In-memory only: the launch check runs once per opening.
+    var didLaunchCheck = false
+    /// In-memory only: a search typed on Home, handed to the
+    /// Search tab, which runs it and clears this back to nil.
+    @Published var pendingSearch: String?
+
+    static let defaultBridgeURL = ""
+    static let defaultBridgeKey = ""
+
+    var client: BridgeClient {
+        BridgeClient(baseURLString: bridgeURL, key: bridgeKey)
+    }
+
+    // MARK: - Snapshot
+
+    private struct Snapshot: Codable {
+        var watchlist: [WatchEntry] = []
+        var watched: [WatchedEntry] = []
+        var hits: [Hit] = []
+        var seasonCache: [String: SeasonResponse] = [:]
+        var popular: PopularResponse?
+        var bridgeURL: String = ScoutStore.defaultBridgeURL
+        var bridgeKey: String = ScoutStore.defaultBridgeKey
+        var backgroundChecks: Bool = false
+        var backgroundBaselineDone: Bool = false
+
+        enum CodingKeys: String, CodingKey {
+            case watchlist, watched, hits, seasonCache, popular, bridgeURL, bridgeKey
+            case backgroundChecks, backgroundBaselineDone
+        }
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            watchlist = try c.decodeIfPresent([WatchEntry].self, forKey: .watchlist) ?? []
+            watched = try c.decodeIfPresent([WatchedEntry].self, forKey: .watched) ?? []
+            hits = try c.decodeIfPresent([Hit].self, forKey: .hits) ?? []
+            seasonCache = try c.decodeIfPresent([String: SeasonResponse].self, forKey: .seasonCache) ?? [:]
+            popular = try c.decodeIfPresent(PopularResponse.self, forKey: .popular)
+            bridgeURL = try c.decodeIfPresent(String.self, forKey: .bridgeURL) ?? ScoutStore.defaultBridgeURL
+            bridgeKey = try c.decodeIfPresent(String.self, forKey: .bridgeKey) ?? ScoutStore.defaultBridgeKey
+            backgroundChecks = try c.decodeIfPresent(Bool.self, forKey: .backgroundChecks) ?? false
+            backgroundBaselineDone = try c.decodeIfPresent(Bool.self, forKey: .backgroundBaselineDone) ?? false
+        }
+    }
+
+    private var fileURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("adscout.json")
+    }
+
+    init() {
+        load()
+    }
+
+    func load() {
+        guard let data = try? Data(contentsOf: fileURL),
+              let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
+        watchlist = snap.watchlist
+        watched = snap.watched
+        hits = snap.hits
+        seasonCache = snap.seasonCache
+        popularCache = snap.popular
+        bridgeURL = snap.bridgeURL
+        bridgeKey = snap.bridgeKey
+        backgroundChecks = snap.backgroundChecks
+        backgroundBaselineDone = snap.backgroundBaselineDone
+    }
+
+    func save() {
+        var snap = Snapshot()
+        snap.watchlist = watchlist
+        snap.watched = watched
+        snap.hits = hits
+        snap.seasonCache = seasonCache
+        snap.popular = popularCache
+        snap.bridgeURL = bridgeURL
+        snap.bridgeKey = bridgeKey
+        snap.backgroundChecks = backgroundChecks
+        snap.backgroundBaselineDone = backgroundBaselineDone
+        if let data = try? JSONEncoder().encode(snap) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+
+    // MARK: - Lookups
+
+    func watchEntry(tmdbId: Int, type: String) -> WatchEntry? {
+        watchlist.first { $0.tmdbId == tmdbId && $0.type == type }
+    }
+
+    func watchedEntry(tmdbId: Int, type: String) -> WatchedEntry? {
+        watched.first { $0.tmdbId == tmdbId && $0.type == type }
+    }
+
+    /// Best verdict we already hold for a title, if any —
+    /// used so the detail screen can show last-known answers
+    /// when the bridge can't be reached.
+    func cachedVerdict(tmdbId: Int, type: String) -> TitleVerdict? {
+        watchEntry(tmdbId: tmdbId, type: type)?.verdict
+    }
+
+    // MARK: - Watchlist
+
+    func addToWatchlist(_ verdict: TitleVerdict) {
+        guard watchEntry(tmdbId: verdict.tmdbId, type: verdict.type) == nil else { return }
+        watchlist.append(WatchEntry(
+            tmdbId: verdict.tmdbId, type: verdict.type,
+            title: verdict.title, year: verdict.year,
+            lastChecked: Date(), verdict: verdict
+        ))
+        save()
+    }
+
+    func removeFromWatchlist(tmdbId: Int, type: String) {
+        watchlist.removeAll { $0.tmdbId == tmdbId && $0.type == type }
+        save()
+    }
+
+    /// Records a verdict he has just seen on the detail
+    /// screen: refreshes the stored copy and clears any
+    /// pending hits for that title.
+    func noteVerdict(_ verdict: TitleVerdict) {
+        if let index = watchlist.firstIndex(where: { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }) {
+            watchlist[index].verdict = verdict
+            watchlist[index].lastChecked = Date()
+            watchlist[index].title = verdict.title
+            watchlist[index].year = verdict.year
+        }
+        if let index = watched.firstIndex(where: { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }),
+           let seasons = verdict.seasons {
+            watched[index].totalSeasons = seasons
+        }
+        hits.removeAll { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }
+        save()
+    }
+
+    func clearHits(tmdbId: Int, type: String) {
+        hits.removeAll { $0.tmdbId == tmdbId && $0.type == type }
+        save()
+    }
+
+    // MARK: - Watched
+
+    /// Movies: toggles the watched mark. Returns true if the
+    /// movie is now watched. Marking watched also takes the
+    /// title off the watchlist.
+    @discardableResult
+    func toggleWatchedMovie(_ verdict: TitleVerdict) -> Bool {
+        if watchedEntry(tmdbId: verdict.tmdbId, type: verdict.type) != nil {
+            watched.removeAll { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }
+            save()
+            return false
+        }
+        watched.append(WatchedEntry(
+            tmdbId: verdict.tmdbId, type: verdict.type,
+            title: verdict.title, year: verdict.year,
+            watchedDate: Date(), seasonProgress: [], totalSeasons: nil
+        ))
+        removeFromWatchlist(tmdbId: verdict.tmdbId, type: verdict.type)
+        save()
+        return true
+    }
+
+    // MARK: - Show progress (seasons & episodes)
+
+    /// Finds the watched entry for a show, creating it if
+    /// needed, and returns its index. Also refreshes the
+    /// entry's title/year/total-seasons from the verdict.
+    private func upsertShowEntry(_ verdict: TitleVerdict) -> Int {
+        if let index = watched.firstIndex(where: { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }) {
+            watched[index].title = verdict.title
+            watched[index].year = verdict.year
+            if let seasons = verdict.seasons { watched[index].totalSeasons = seasons }
+            return index
+        }
+        watched.append(WatchedEntry(
+            tmdbId: verdict.tmdbId, type: verdict.type,
+            title: verdict.title, year: verdict.year,
+            watchedDate: nil, seasonProgress: [],
+            totalSeasons: verdict.seasons
+        ))
+        return watched.count - 1
+    }
+
+    /// Drops a show's entry once nothing in it is watched
+    /// any more.
+    private func cleanupShowEntry(tmdbId: Int, type: String) {
+        guard let index = watched.firstIndex(where: { $0.tmdbId == tmdbId && $0.type == type }),
+              watched[index].type == "tv",
+              !watched[index].hasAnyProgress else { return }
+        watched.remove(at: index)
+    }
+
+    /// Applies a change to one season's progress inside the
+    /// entry at `index`, creating the progress if needed.
+    private func updateProgress(entryIndex: Int, season: Int,
+                                _ change: (inout SeasonProgress) -> Void) {
+        if let pIndex = watched[entryIndex].seasonProgress.firstIndex(where: { $0.season == season }) {
+            change(&watched[entryIndex].seasonProgress[pIndex])
+        } else {
+            var progress = SeasonProgress(season: season)
+            change(&progress)
+            watched[entryIndex].seasonProgress.append(progress)
+        }
+    }
+
+    /// Marks a whole season watched, or undoes that mark.
+    /// Marking takes the title off the watchlist.
+    func setSeasonComplete(_ verdict: TitleVerdict, season: Int, complete: Bool) {
+        let index = upsertShowEntry(verdict)
+        updateProgress(entryIndex: index, season: season) { progress in
+            progress.markedComplete = complete
+            if complete, let count = cachedSeason(tmdbId: verdict.tmdbId, season: season)?.episodes.count,
+               progress.episodeCount == nil {
+                progress.episodeCount = count
+            }
+        }
+        if complete {
+            removeFromWatchlist(tmdbId: verdict.tmdbId, type: verdict.type)
+        } else {
+            cleanupShowEntry(tmdbId: verdict.tmdbId, type: verdict.type)
+        }
+        save()
+    }
+
+    /// Toggles one episode. If the season was marked
+    /// complete as a whole, un-ticking an episode first
+    /// expands the mark into the individual episodes.
+    func toggleEpisode(_ verdict: TitleVerdict, season: Int, episode: Int, episodeCount: Int?) {
+        let index = upsertShowEntry(verdict)
+        var turnedOn = false
+        updateProgress(entryIndex: index, season: season) { progress in
+            if let count = episodeCount { progress.episodeCount = count }
+            if progress.markedComplete {
+                let known = progress.episodeCount
+                    ?? cachedSeason(tmdbId: verdict.tmdbId, season: season)?.episodes.count
+                if let known = known, known > 0 {
+                    progress.watchedEpisodes = Set(1...known)
+                } else if let cached = cachedSeason(tmdbId: verdict.tmdbId, season: season) {
+                    progress.watchedEpisodes = Set(cached.episodes.map { $0.episode })
+                }
+                progress.markedComplete = false
+            }
+            if progress.watchedEpisodes.contains(episode) {
+                progress.watchedEpisodes.remove(episode)
+            } else {
+                progress.watchedEpisodes.insert(episode)
+                turnedOn = true
+            }
+        }
+        if turnedOn {
+            removeFromWatchlist(tmdbId: verdict.tmdbId, type: verdict.type)
+        } else {
+            cleanupShowEntry(tmdbId: verdict.tmdbId, type: verdict.type)
+        }
+        save()
+    }
+
+    /// Wipes one season's progress entirely.
+    func clearSeason(_ verdict: TitleVerdict, season: Int) {
+        guard let index = watched.firstIndex(where: { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }) else { return }
+        watched[index].seasonProgress.removeAll { $0.season == season }
+        cleanupShowEntry(tmdbId: verdict.tmdbId, type: verdict.type)
+        save()
+    }
+
+    // MARK: - Season episode cache
+
+    static func seasonCacheKey(tmdbId: Int, season: Int) -> String { "\(tmdbId)-\(season)" }
+
+    func cachedSeason(tmdbId: Int, season: Int) -> SeasonResponse? {
+        seasonCache[ScoutStore.seasonCacheKey(tmdbId: tmdbId, season: season)]
+    }
+
+    /// Stores a fetched episode list, and teaches the
+    /// watched entry that season's episode count.
+    func cacheSeason(_ response: SeasonResponse) {
+        seasonCache[ScoutStore.seasonCacheKey(tmdbId: response.tmdbId, season: response.season)] = response
+        if let index = watched.firstIndex(where: { $0.tmdbId == response.tmdbId && $0.type == "tv" }),
+           let pIndex = watched[index].seasonProgress.firstIndex(where: { $0.season == response.season }) {
+            watched[index].seasonProgress[pIndex].episodeCount = response.episodes.count
+        }
+        save()
+    }
+
+    /// Episode-count lookup for display: the progress's own
+    /// count first, then the cached episode list.
+    func knownEpisodeCount(_ entry: WatchedEntry, season: Int) -> Int? {
+        if let count = entry.progress(for: season)?.episodeCount { return count }
+        return cachedSeason(tmdbId: entry.tmdbId, season: season)?.episodes.count
+    }
+
+    // MARK: - Popular with AD
+
+    /// Fetches the popular-with-AD lists and caches the
+    /// result for instant display next time. Returns false
+    /// when the bridge can't be reached. A successful but
+    /// empty response doesn't evict a good cache — the
+    /// popular lists never legitimately empty out, so an
+    /// empty reply means the bridge had a hiccup.
+    @discardableResult
+    func refreshPopular() async -> Bool {
+        guard let response = try? await client.popular() else { return false }
+        if !response.isEmpty || popularCache == nil {
+            popularCache = response
+            save()
+        }
+        return true
+    }
+
+    // MARK: - Continue watching
+
+    /// Shows he has started but not finished, each with its
+    /// next unwatched episode, in the order he added them.
+    func continueWatching() -> [ContinueItem] {
+        var items: [ContinueItem] = []
+        for entry in watched where entry.type == "tv" {
+            guard entry.hasAnyProgress, !entry.isFullyWatched,
+                  let next = nextUnwatchedEpisode(in: entry) else { continue }
+            items.append(ContinueItem(ref: entry.ref, season: next.season,
+                                      episode: next.episode, episodeName: next.name))
+        }
+        return items
+    }
+
+    private func nextUnwatchedEpisode(in entry: WatchedEntry) -> (season: Int, episode: Int, name: String?)? {
+        let highestProgress = entry.seasonProgress.map { $0.season }.max() ?? 0
+        let lastSeason = max(entry.totalSeasons ?? 0, highestProgress)
+        guard lastSeason > 0 else { return nil }
+        for season in 1...lastSeason {
+            let progress = entry.progress(for: season)
+            if progress?.isWatched == true { continue }
+            let watchedSet = progress?.watchedEpisodes ?? []
+            if let cached = cachedSeason(tmdbId: entry.tmdbId, season: season), !cached.episodes.isEmpty {
+                for episode in cached.sortedEpisodes where !watchedSet.contains(episode.episode) {
+                    return (season, episode.episode, episode.name.isEmpty ? nil : episode.name)
+                }
+                continue // whole cached list watched; look at the next season
+            }
+            var number = 1
+            while watchedSet.contains(number) { number += 1 }
+            return (season, number, nil)
+        }
+        return nil
+    }
+
+    func removeWatched(tmdbId: Int, type: String) {
+        watched.removeAll { $0.tmdbId == tmdbId && $0.type == type }
+        save()
+    }
+
+    // MARK: - Watchlist checking
+
+    /// Diffs a fresh verdict against the stored one.
+    /// A hit is: Audio Vault gained the title (or a new
+    /// version of it), or the AD listings gained a service.
+    static func newHits(old: TitleVerdict?, new: TitleVerdict) -> [Hit] {
+        guard let old = old else { return [] } // first look: silent baseline
+        var found: [Hit] = []
+        let now = Date()
+        if new.vault.status == "found" {
+            if old.vault.status != "found" {
+                found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
+                                 reason: "Now on Audio Vault", date: now))
+            } else {
+                let oldLabels = Set(old.vault.versions.map { $0.label })
+                if new.vault.versions.contains(where: { !oldLabels.contains($0.label) }) {
+                    found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
+                                     reason: "New version on Audio Vault", date: now))
+                }
+            }
+        }
+        if new.adp.status == "found" {
+            let oldServices = Set(old.adp.services)
+            let gained = new.adp.services.filter { !oldServices.contains($0) }
+            if !gained.isEmpty {
+                found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
+                                 reason: "Audio description added on \(gained.joined(separator: ", "))",
+                                 date: now))
+            }
+        }
+        return found
+    }
+
+    /// Re-fetches every watchlist title, stores the fresh
+    /// verdicts, and records any hits. Returns the new hits.
+    /// Used by the launch check, "Check now", and the
+    /// background task alike.
+    @discardableResult
+    func checkWatchlist() async -> [Hit] {
+        guard !watchlist.isEmpty else { return [] }
+        isChecking = true
+        defer { isChecking = false }
+        var fresh: [Hit] = []
+        let bridge = client
+        for index in watchlist.indices {
+            let entry = watchlist[index]
+            guard let verdict = try? await bridge.title(tmdbId: entry.tmdbId, type: entry.type) else {
+                continue // bridge unreachable: keep last-known, try again next time
+            }
+            fresh.append(contentsOf: ScoutStore.newHits(old: entry.verdict, new: verdict))
+            watchlist[index].verdict = verdict
+            watchlist[index].lastChecked = Date()
+            watchlist[index].title = verdict.title
+            watchlist[index].year = verdict.year
+        }
+        for hit in fresh where !hits.contains(hit) {
+            hits.append(hit)
+        }
+        save()
+        return fresh
+    }
+}

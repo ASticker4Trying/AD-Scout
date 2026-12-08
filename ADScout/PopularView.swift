@@ -1,0 +1,91 @@
+import SwiftUI
+
+/// "Popular with audio description": the bridge's lists of
+/// the most popular movies and shows confirmed to have AD,
+/// in TMDB popularity order. Opens on the last good fetch
+/// (cached in the snapshot) and refreshes in the background;
+/// tapping a row opens the usual title detail screen.
+struct PopularView: View {
+    @EnvironmentObject private var store: ScoutStore
+    @State private var segment = 0 // 0 = Movies, 1 = Shows
+    @State private var isLoading = false
+
+    private var movies: [PopularItem] { store.popularCache?.movies ?? [] }
+    private var shows: [PopularItem] { store.popularCache?.shows ?? [] }
+    private var hasContent: Bool { !movies.isEmpty || !shows.isEmpty }
+    private var currentItems: [PopularItem] { segment == 0 ? movies : shows }
+    private var currentType: String { segment == 0 ? "movie" : "tv" }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Movies or shows", selection: $segment) {
+                Text("Movies").tag(0)
+                Text("Shows").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .accessibilityLabel("Popular titles: movies or shows")
+
+            List {
+                if isLoading && !hasContent {
+                    HStack {
+                        ProgressView()
+                        Text("Loading popular titles…")
+                    }
+                    .accessibilityLabel("Loading popular titles")
+                } else if !hasContent {
+                    Text("Couldn't load the popular list — check the bridge connection.")
+                        .foregroundStyle(.secondary)
+                    Button("Retry") { Task { await load() } }
+                        .accessibilityLabel("Retry loading the popular list")
+                } else if currentItems.isEmpty {
+                    Text(segment == 0
+                         ? "No popular movies with audio description right now."
+                         : "No popular shows with audio description right now.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(currentItems) { item in
+                        NavigationLink(value: item.ref(as: currentType)) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .font(.headline)
+                                Text(detailLine(item))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityLabel(accessibilityLine(item))
+                    }
+                }
+            }
+            .listStyle(.plain)
+        }
+        .navigationTitle("Popular with AD")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+    }
+
+    private func detailLine(_ item: PopularItem) -> String {
+        if let year = item.year { return "\(year) · \(item.servicesLine)" }
+        return item.servicesLine
+    }
+
+    private func accessibilityLine(_ item: PopularItem) -> String {
+        var parts = [item.title]
+        if let year = item.year { parts.append(String(year)) }
+        parts.append(item.servicesLine)
+        return parts.joined(separator: ". ") + "."
+    }
+
+    /// Always re-fetches so the lists stay current; the
+    /// cached lists stay on screen while it loads, and a
+    /// failed fetch just leaves them (or the empty state)
+    /// in place.
+    private func load() async {
+        guard !isLoading else { return }
+        isLoading = true
+        await store.refreshPopular()
+        isLoading = false
+    }
+}
