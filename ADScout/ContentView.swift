@@ -37,7 +37,10 @@ struct ContentView: View {
             guard !store.didLaunchCheck else { return }
             store.didLaunchCheck = true
             if store.backgroundChecks { BackgroundCheck.schedule() }
-            await store.checkWatchlist()
+            let fresh = await store.checkWatchlist()
+            if !fresh.isEmpty {
+                Announce.post("\(fresh.count) new \(fresh.count == 1 ? "hit" : "hits") on your watchlist. See New for you on Home.")
+            }
         }
     }
 }

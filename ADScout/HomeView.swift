@@ -5,7 +5,15 @@ struct HomeView: View {
     @State private var query = ""
     var goSearch: (String) -> Void
 
-    private var continueItems: [ContinueItem] { store.continueWatching() }
+    /// Snapshots taken when Home appears (F6). The launch
+    /// check and hit-clearing mutate the store's lists in
+    /// the background; the screen renders these copies, so
+    /// rows never shift under the user's finger mid-visit.
+    /// Hits only ever gain rows within a session — a hit
+    /// he has opened stays listed until the next launch,
+    /// so coming back from its title never moves the list.
+    @State private var shownHits: [Hit] = []
+    @State private var shownContinue: [ContinueItem] = []
 
     var body: some View {
         NavigationStack {
@@ -15,10 +23,9 @@ struct HomeView: View {
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled(false)
                         .accessibilityLabel("Search for a movie or show")
+                        .onSubmit { submitSearch() }
                     Button("Search") {
-                        let trimmed = query.trimmingCharacters(in: .whitespaces)
-                        guard !trimmed.isEmpty else { return }
-                        goSearch(trimmed)
+                        submitSearch()
                     }
                     .accessibilityLabel("Search for \(query)")
                 } header: {
@@ -41,12 +48,12 @@ struct HomeView: View {
                 }
 
                 Section {
-                    if store.hits.isEmpty {
+                    if shownHits.isEmpty {
                         Text("Nothing new yet. When a watchlist title gains audio description or lands on Audio Vault, it will show up here.")
                             .foregroundStyle(.secondary)
                             .accessibilityLabel("No new hits. Watchlist updates will appear here.")
                     } else {
-                        ForEach(store.hits) { hit in
+                        ForEach(shownHits) { hit in
                             NavigationLink(value: hit.ref) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(hit.title)
@@ -63,10 +70,13 @@ struct HomeView: View {
                     Text("New for you")
                 }
 
-                if !continueItems.isEmpty {
+                if !shownContinue.isEmpty {
                     Section {
-                        ForEach(continueItems) { item in
-                            NavigationLink(value: item.ref) {
+                        ForEach(shownContinue) { item in
+                            // Straight to the season's episode
+                            // list (C2): the row already knows
+                            // the show, season, and next episode.
+                            NavigationLink(value: SeasonRoute(ref: item.ref, season: item.season)) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.ref.title)
                                         .font(.headline)
@@ -76,6 +86,7 @@ struct HomeView: View {
                                 }
                             }
                             .accessibilityLabel("\(item.line).")
+                            .accessibilityHint("Double tap to open the episode list for season \(item.season)")
                         }
                     } header: {
                         Text("Continue watching")
@@ -93,7 +104,29 @@ struct HomeView: View {
             .navigationDestination(for: TitleRef.self) { ref in
                 TitleDetailView(ref: ref)
             }
+            .navigationDestination(for: SeasonRoute.self) { route in
+                SeasonDetailView(ref: route.ref, season: route.season)
+            }
+            .onAppear { refreshSnapshots() }
         }
+    }
+
+    private func submitSearch() {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        goSearch(trimmed)
+    }
+
+    /// Refreshes the per-appearance snapshots. Hits merge
+    /// rather than replace (F6): fresh hits are added, but
+    /// a hit cleared by opening its title stays listed for
+    /// the rest of the session so the rows below it never
+    /// jump.
+    private func refreshSnapshots() {
+        let current = store.hits
+        let currentIds = Set(current.map { $0.id })
+        shownHits = current + shownHits.filter { !currentIds.contains($0.id) }
+        shownContinue = store.continueWatching()
     }
 
     /// "Season 2, Episode 4: <name>" — the part of the

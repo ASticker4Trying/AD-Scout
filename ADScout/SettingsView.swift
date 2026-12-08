@@ -2,22 +2,46 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var store: ScoutStore
+    @State private var isTesting = false
+    @State private var testResult: String?
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
+                    // Saved on submit or when leaving the
+                    // screen (C7) — not on every keystroke.
                     TextField("Bridge address", text: $store.bridgeURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
                         .keyboardType(.URL)
                         .accessibilityLabel("Bridge address")
-                        .onChange(of: store.bridgeURL) { _, _ in store.save() }
+                        .onSubmit { store.save() }
                     TextField("Bridge key", text: $store.bridgeKey)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
                         .accessibilityLabel("Bridge key")
-                        .onChange(of: store.bridgeKey) { _, _ in store.save() }
+                        .onSubmit { store.save() }
+                    Button {
+                        Task { await testConnection() }
+                    } label: {
+                        if isTesting {
+                            HStack {
+                                ProgressView()
+                                Text("Testing…")
+                            }
+                        } else {
+                            Text("Test connection")
+                        }
+                    }
+                    .disabled(isTesting)
+                    .accessibilityLabel("Test the bridge connection")
+                    if let testResult = testResult {
+                        Text(testResult)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(testResult)
+                    }
                 } header: {
                     Text("PC bridge")
                 } footer: {
@@ -43,13 +67,29 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("AD Scout 1.4 (build 5)")
-                        .accessibilityLabel("AD Scout version 1.4, build 5")
+                    Text("AD Scout 1.5 (build 6)")
+                        .accessibilityLabel("AD Scout version 1.5, build 6")
                 } header: {
                     Text("About")
                 }
             }
             .navigationTitle("Settings")
+            .onDisappear { store.save() }
         }
+    }
+
+    /// Pings the bridge's /health route with whatever is
+    /// currently typed (saved first), and reports the
+    /// result on screen and by announcement (C7).
+    private func testConnection() async {
+        store.save()
+        isTesting = true
+        let ok = await store.client.ping()
+        let result = ok
+            ? "Connected — the bridge answered."
+            : "Couldn't reach the bridge. Check the address and key, and that the PC is on."
+        testResult = result
+        Announce.post(result)
+        isTesting = false
     }
 }

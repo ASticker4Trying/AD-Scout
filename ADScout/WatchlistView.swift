@@ -2,6 +2,9 @@ import SwiftUI
 
 struct WatchlistView: View {
     @EnvironmentObject private var store: ScoutStore
+    /// Where focus lands after a swipe delete removes the
+    /// row it was on (F8).
+    @AccessibilityFocusState private var focusedEntry: String?
 
     var body: some View {
         NavigationStack {
@@ -22,12 +25,10 @@ struct WatchlistView: View {
                             }
                         }
                         .accessibilityLabel("\(entry.title). \(statusLine(entry)).")
+                        .accessibilityFocused($focusedEntry, equals: entry.id)
                     }
                     .onDelete { offsets in
-                        for index in offsets {
-                            let entry = store.watchlist[index]
-                            store.removeFromWatchlist(tmdbId: entry.tmdbId, type: entry.type)
-                        }
+                        deleteEntries(at: offsets)
                     }
                 }
             }
@@ -38,19 +39,47 @@ struct WatchlistView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        Task { await store.checkWatchlist() }
-                    } label: {
-                        if store.isChecking {
-                            ProgressView()
-                        } else {
-                            Text("Check now")
+                        Task {
+                            let fresh = await store.checkWatchlist()
+                            Announce.post(fresh.isEmpty
+                                ? "Check complete. Nothing new."
+                                : "Check complete. \(fresh.count) new \(fresh.count == 1 ? "hit" : "hits").")
                         }
+                    } label: {
+                        // The label never changes (F7): while
+                        // checking, the button disables and its
+                        // accessibility label says "Checking
+                        // watchlist", instead of the focused
+                        // control's content vanishing.
+                        Text("Check now")
                     }
                     .disabled(store.isChecking || store.watchlist.isEmpty)
                     .accessibilityLabel(store.isChecking ? "Checking watchlist" : "Check watchlist now")
                 }
             }
         }
+    }
+
+    /// Swipe delete, by captured id rather than by index
+    /// into a mutating array; focus lands on the row that
+    /// took the deleted row's place (or the previous row
+    /// if it was last), and the removal is announced (F8).
+    private func deleteEntries(at offsets: IndexSet) {
+        let doomed = offsets.map { store.watchlist[$0] }
+        guard !doomed.isEmpty else { return }
+        let doomedIds = Set(doomed.map { $0.id })
+        let remaining = store.watchlist.filter { !doomedIds.contains($0.id) }
+        let firstIndex = offsets.min() ?? 0
+        let landing = remaining.indices.contains(firstIndex)
+            ? remaining[firstIndex]
+            : remaining.last
+        for entry in doomed {
+            store.removeFromWatchlist(id: entry.id)
+        }
+        Announce.post(doomed.count == 1
+            ? "Removed \(doomed[0].title) from your watchlist."
+            : "Removed \(doomed.count) titles from your watchlist.")
+        focusedEntry = landing?.id
     }
 
     private func statusLine(_ entry: WatchEntry) -> String {

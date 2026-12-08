@@ -9,6 +9,10 @@ struct PopularView: View {
     @EnvironmentObject private var store: ScoutStore
     @State private var segment = 0 // 0 = Movies, 1 = Shows
     @State private var isLoading = false
+    /// Focus anchor so a segment switch — which swaps the
+    /// whole list — lands on the new list's first row
+    /// instead of dropping focus (F5).
+    @AccessibilityFocusState private var focusedItem: Int?
 
     private var movies: [PopularItem] { store.popularCache?.movies ?? [] }
     private var shows: [PopularItem] { store.popularCache?.shows ?? [] }
@@ -56,6 +60,7 @@ struct PopularView: View {
                             }
                         }
                         .accessibilityLabel(accessibilityLine(item))
+                        .accessibilityFocused($focusedItem, equals: item.id)
                     }
                 }
             }
@@ -64,6 +69,22 @@ struct PopularView: View {
         .navigationTitle("Popular with AD")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .onChange(of: segment) { _, newSegment in
+            // The list under the user just changed: say
+            // which list this is and land focus on its
+            // first row (F5).
+            let items = newSegment == 0 ? movies : shows
+            if let first = items.first {
+                focusedItem = first.id
+                Announce.post(newSegment == 0
+                    ? "Movies. \(items.count) popular movies with audio description."
+                    : "Shows. \(items.count) popular shows with audio description.")
+            } else {
+                Announce.post(newSegment == 0
+                    ? "No popular movies with audio description right now."
+                    : "No popular shows with audio description right now.")
+            }
+        }
     }
 
     private func detailLine(_ item: PopularItem) -> String {
@@ -81,7 +102,8 @@ struct PopularView: View {
     /// Always re-fetches so the lists stay current; the
     /// cached lists stay on screen while it loads, and a
     /// failed fetch just leaves them (or the empty state)
-    /// in place.
+    /// in place. The store only swaps the cache when the
+    /// answer actually changed (F5).
     private func load() async {
         guard !isLoading else { return }
         isLoading = true

@@ -7,6 +7,9 @@ struct SearchView: View {
     @State private var results: [SearchResultItem] = []
     @State private var status = "Type a title, then tap Search."
     @State private var isSearching = false
+    /// Focus lands on the first result when a search
+    /// completes (F4).
+    @AccessibilityFocusState private var focusedResult: String?
 
     var body: some View {
         NavigationStack {
@@ -24,13 +27,17 @@ struct SearchView: View {
                 .padding(.horizontal)
                 .padding(.top, 8)
 
-                if isSearching {
-                    ProgressView("Searching…")
-                        .padding()
-                        .accessibilityLabel("Searching")
-                }
-
                 List {
+                    // The spinner lives inside the list, so
+                    // it never pushes the search bar and the
+                    // results around (F4).
+                    if isSearching {
+                        HStack {
+                            ProgressView()
+                            Text("Searching…")
+                        }
+                        .accessibilityLabel("Searching")
+                    }
                     if results.isEmpty {
                         Text(status)
                             .foregroundStyle(.secondary)
@@ -52,6 +59,7 @@ struct SearchView: View {
                                 }
                             }
                             .accessibilityLabel(accessibilityLine(item))
+                            .accessibilityFocused($focusedResult, equals: item.id)
                         }
                     }
                 }
@@ -89,12 +97,21 @@ struct SearchView: View {
             do {
                 let found = try await store.client.search(query: trimmed)
                 results = found
-                status = found.isEmpty
-                    ? "No matches for “\(trimmed)”."
-                    : "Type a title, then tap Search."
+                if found.isEmpty {
+                    status = "No matches for “\(trimmed)”."
+                    Announce.post("No matches for \(trimmed).")
+                } else {
+                    status = "Type a title, then tap Search."
+                    // Say the outcome and put focus on the
+                    // first result, instead of leaving the
+                    // user to swipe down and discover it (F4).
+                    Announce.post("\(found.count) \(found.count == 1 ? "result" : "results") for \(trimmed).")
+                    focusedResult = found.first?.id
+                }
             } catch {
                 results = []
                 status = "Couldn't reach the bridge. Check the address and key in Settings, and that the PC is on."
+                Announce.post("Couldn't reach the bridge.")
             }
             isSearching = false
         }

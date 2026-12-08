@@ -99,4 +99,18 @@ struct BridgeClient {
     func popular() async throws -> PopularResponse {
         return try await get(path: "/adscout/popular", queryItems: [], session: slowSession)
     }
+
+    /// Cheap reachability check for Settings' Test
+    /// connection button: the bridge's open /health route,
+    /// with a short timeout so a dead address fails fast.
+    func ping() async -> Bool {
+        guard let request = try? makeRequest(path: "/health", queryItems: []) else { return false }
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 15
+        let pingSession = URLSession(configuration: config)
+        guard let (_, response) = try? await pingSession.data(for: request),
+              let http = response as? HTTPURLResponse else { return false }
+        return http.statusCode == 200
+    }
 }

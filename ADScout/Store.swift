@@ -142,6 +142,14 @@ final class ScoutStore: ObservableObject {
         save()
     }
 
+    /// Removes by the entry's stable id — used by swipe
+    /// delete, which captures the ids before mutating
+    /// instead of reading indices out of a mutating array.
+    func removeFromWatchlist(id: String) {
+        watchlist.removeAll { $0.id == id }
+        save()
+    }
+
     /// Records a verdict he has just seen on the detail
     /// screen: refreshes the stored copy and clears any
     /// pending hits for that title.
@@ -327,7 +335,12 @@ final class ScoutStore: ObservableObject {
     @discardableResult
     func refreshPopular() async -> Bool {
         guard let response = try? await client.popular() else { return false }
-        if !response.isEmpty || popularCache == nil {
+        // Only swap the cache when the answer actually
+        // changed: assigning identical data still rebuilds
+        // the Popular list under the user's finger (F5).
+        // The no-evict rule stands — an empty response
+        // never replaces a good cache.
+        if response != popularCache, !response.isEmpty || popularCache == nil {
             popularCache = response
             save()
         }
@@ -372,6 +385,13 @@ final class ScoutStore: ObservableObject {
 
     func removeWatched(tmdbId: Int, type: String) {
         watched.removeAll { $0.tmdbId == tmdbId && $0.type == type }
+        save()
+    }
+
+    /// Removes by the entry's stable id — used by swipe
+    /// delete, which captures the ids before mutating.
+    func removeWatched(id: String) {
+        watched.removeAll { $0.id == id }
         save()
     }
 

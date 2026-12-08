@@ -16,6 +16,17 @@ struct TitleDetailView: View {
     @State private var isLoading = true
     @State private var loadFailed = false
 
+    /// Where VoiceOver focus lands after an action replaces
+    /// the control it was standing on (the watchlist and
+    /// watched buttons swap identity when tapped — F3), and
+    /// when a first-ever verdict arrives (F1).
+    private enum FocusTarget: Hashable {
+        case watchlistAction
+        case watchedAction
+        case verdict
+    }
+    @AccessibilityFocusState private var focus: FocusTarget?
+
     private var onWatchlist: Bool {
         store.watchEntry(tmdbId: ref.tmdbId, type: ref.type) != nil
     }
@@ -65,42 +76,74 @@ struct TitleDetailView: View {
                 }
             }
 
-            if hasAbout {
-                Section("About") {
-                    if let overview = aboutOverview {
-                        Text(overview)
-                            .accessibilityLabel(overview)
+            // Keep track sits directly under the header
+            // (C1): Add to watchlist and Mark as watched are
+            // the most-used actions on this screen, and used
+            // to live below the whole verdict — including
+            // every Audio Vault link.
+            Section("Keep track") {
+                if onWatchlist {
+                    Text("On your watchlist")
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel("\(ref.title) is on your watchlist")
+                    Button("Remove from watchlist", role: .destructive) {
+                        store.removeFromWatchlist(tmdbId: ref.tmdbId, type: ref.type)
+                        Announce.post("Removed \(ref.title) from your watchlist.")
+                        focus = .watchlistAction
                     }
-                    if ref.type == "tv", let status = verdict?.showStatus, !status.isEmpty {
-                        Text(status)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Series status: \(status)")
+                    .accessibilityLabel("Remove \(ref.title) from watchlist")
+                    .accessibilityFocused($focus, equals: .watchlistAction)
+                } else {
+                    Button("Add to watchlist") {
+                        store.addToWatchlist(actionVerdict)
+                        Announce.post("Added \(ref.title) to your watchlist.")
+                        focus = .watchlistAction
                     }
+                    .accessibilityLabel("Add \(ref.title) to watchlist")
+                    .accessibilityFocused($focus, equals: .watchlistAction)
+                }
+
+                if ref.type == "movie" {
+                    if let entry = watchedEntry, entry.watchedDate != nil {
+                        Button("Watched ✓ — tap to undo") {
+                            _ = store.toggleWatchedMovie(actionVerdict)
+                            Announce.post("\(ref.title) marked as not watched.")
+                            focus = .watchedAction
+                        }
+                        .accessibilityLabel("You watched \(ref.title) on \(dateText(entry.watchedDate)). Tap to mark not watched.")
+                        .accessibilityFocused($focus, equals: .watchedAction)
+                    } else {
+                        Button("Mark as watched") {
+                            _ = store.toggleWatchedMovie(actionVerdict)
+                            Announce.post("\(ref.title) marked as watched.")
+                            focus = .watchedAction
+                        }
+                        .accessibilityLabel("Mark \(ref.title) as watched")
+                        .accessibilityFocused($focus, equals: .watchedAction)
+                    }
+                }
+            }
+
+            // About is always present (F1): the row's text
+            // updates in place instead of a whole section
+            // appearing above everything else mid-load.
+            Section("About") {
+                Text(aboutText)
+                    .accessibilityLabel(aboutText)
+                if ref.type == "tv", let status = verdict?.showStatus, !status.isEmpty {
+                    Text(status)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Series status: \(status)")
                 }
             }
 
             Section("Audio description") {
                 Text(adpText)
                     .accessibilityLabel(adpText)
+                    .accessibilityFocused($focus, equals: .verdict)
             }
 
-            Section("Audio Vault") {
-                if let vault = verdict?.vault, vault.status == "found", !vault.versions.isEmpty {
-                    ForEach(vault.versions) { version in
-                        if let url = URL(string: version.url) {
-                            Link(destination: url) {
-                                vaultRowLabel(version)
-                            }
-                            .accessibilityLabel("Download \(version.label) from Audio Vault")
-                        } else {
-                            Text(version.label)
-                        }
-                    }
-                } else {
-                    Text(vaultText)
-                        .accessibilityLabel(vaultText)
-                }
-            }
+            vaultSections
 
             Section("Your Stremio") {
                 Text(stremioText)
@@ -109,37 +152,6 @@ struct TitleDetailView: View {
                     Text("The release name suggests audio description — Stremio can't confirm it before playback.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                }
-            }
-
-            Section("Keep track") {
-                if onWatchlist {
-                    Text("On your watchlist")
-                        .foregroundStyle(.primary)
-                        .accessibilityLabel("\(ref.title) is on your watchlist")
-                    Button("Remove from watchlist", role: .destructive) {
-                        store.removeFromWatchlist(tmdbId: ref.tmdbId, type: ref.type)
-                    }
-                    .accessibilityLabel("Remove \(ref.title) from watchlist")
-                } else {
-                    Button("Add to watchlist") {
-                        store.addToWatchlist(actionVerdict)
-                    }
-                    .accessibilityLabel("Add \(ref.title) to watchlist")
-                }
-
-                if ref.type == "movie" {
-                    if let entry = watchedEntry, entry.watchedDate != nil {
-                        Button("Watched ✓ — tap to undo") {
-                            _ = store.toggleWatchedMovie(actionVerdict)
-                        }
-                        .accessibilityLabel("You watched \(ref.title) on \(dateText(entry.watchedDate)). Tap to mark not watched.")
-                    } else {
-                        Button("Mark as watched") {
-                            _ = store.toggleWatchedMovie(actionVerdict)
-                        }
-                        .accessibilityLabel("Mark \(ref.title) as watched")
-                    }
                 }
             }
 
@@ -168,6 +180,86 @@ struct TitleDetailView: View {
             }
             await reload()
         }
+    }
+
+    // MARK: - Audio Vault (grouped by season, C4)
+
+    /// One season's worth of Vault versions, or the whole
+    /// list when no label names a season (movies, single
+    /// downloads).
+    private struct VaultGroup: Identifiable {
+        var season: Int?
+        var versions: [VaultVersion]
+
+        var id: String { season.map { "season-\($0)" } ?? "all" }
+        var header: String {
+            season.map { "Audio Vault — Season \($0)" } ?? "Audio Vault"
+        }
+    }
+
+    /// The Vault section(s): one section per season for
+    /// series, so the VoiceOver rotor's headings can jump
+    /// straight to a season instead of swiping through
+    /// every earlier download. While no verdict has
+    /// landed (or nothing was found), a single section
+    /// with placeholder text keeps the skeleton constant
+    /// (F1).
+    @ViewBuilder
+    private var vaultSections: some View {
+        if let vault = verdict?.vault, vault.status == "found", !vault.versions.isEmpty {
+            ForEach(vaultGroups(vault.versions)) { group in
+                Section(group.header) {
+                    ForEach(group.versions) { version in
+                        vaultRow(version)
+                    }
+                }
+            }
+        } else {
+            Section("Audio Vault") {
+                Text(vaultText)
+                    .accessibilityLabel(vaultText)
+            }
+        }
+    }
+
+    private func vaultRow(_ version: VaultVersion) -> some View {
+        Group {
+            if let url = URL(string: version.url) {
+                Link(destination: url) {
+                    vaultRowLabel(version)
+                }
+                .accessibilityLabel("Download \(version.label) from Audio Vault")
+            } else {
+                Text(version.label)
+            }
+        }
+    }
+
+    /// Splits the bridge's version list into seasons,
+    /// keeping the bridge's order within and across
+    /// groups. Falls back to one unlabelled group when no
+    /// label names a season.
+    private func vaultGroups(_ versions: [VaultVersion]) -> [VaultGroup] {
+        guard versions.contains(where: { vaultSeason(of: $0.label) != nil }) else {
+            return [VaultGroup(season: nil, versions: versions)]
+        }
+        var groups: [VaultGroup] = []
+        for version in versions {
+            let season = vaultSeason(of: version.label)
+            if let index = groups.firstIndex(where: { $0.season == season }) {
+                groups[index].versions.append(version)
+            } else {
+                groups.append(VaultGroup(season: season, versions: [version]))
+            }
+        }
+        return groups
+    }
+
+    /// "Season 4 (2021) US" → 4; anything else → nil.
+    private func vaultSeason(of label: String) -> Int? {
+        guard label.hasPrefix("Season ") else { return nil }
+        let digits = label.dropFirst("Season ".count).prefix { $0.isNumber }
+        return Int(digits)
     }
 
     /// One Audio Vault version row: the version label plus
@@ -262,10 +354,11 @@ struct TitleDetailView: View {
         return nil
     }
 
-    private var hasAbout: Bool {
-        if aboutOverview != nil { return true }
-        if ref.type == "tv", let status = verdict?.showStatus, !status.isEmpty { return true }
-        return false
+    /// The About row's text, updating in place as the
+    /// verdict lands (F1).
+    private var aboutText: String {
+        if let overview = aboutOverview { return overview }
+        return isLoading ? "Checking…" : "No summary available for this title."
     }
 
     private var headerLine: String {
@@ -322,13 +415,25 @@ struct TitleDetailView: View {
 
     private func reload() async {
         isLoading = true
+        let hadVerdict = verdict != nil
         do {
             let fresh = try await store.client.title(tmdbId: ref.tmdbId, type: ref.type)
+            let changed = fresh != verdict
             verdict = fresh
             loadFailed = false
             store.noteVerdict(fresh)
+            if changed {
+                // The verdict arrived (or changed): say so,
+                // and on a first-ever load also land focus
+                // on the verdict line (F1).
+                Announce.post(adpText)
+                if !hadVerdict { focus = .verdict }
+            }
         } catch {
             loadFailed = true
+            if !hadVerdict {
+                Announce.post("Couldn't reach the bridge just now.")
+            }
         }
         isLoading = false
     }
