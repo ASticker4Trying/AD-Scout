@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     @EnvironmentObject private var store: ScoutStore
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
     @State private var results: [SearchResultItem] = []
     @State private var status = "Type a title, then tap Search."
@@ -16,6 +17,8 @@ struct SearchView: View {
                         .accessibilityLabel("Search for a movie or show")
                         .onSubmit { runSearch() }
                     Button("Search") { runSearch() }
+                        .frame(minHeight: 44)
+                        .padding(.horizontal, 8)
                         .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || isSearching)
                 }
                 .padding(.horizontal)
@@ -44,7 +47,7 @@ struct SearchView: View {
                                         Text(overview)
                                             .font(.footnote)
                                             .foregroundStyle(.secondary)
-                                            .lineLimit(2)
+                                            .lineLimit(dynamicTypeSize >= .accessibility1 ? 4 : 2)
                                     }
                                 }
                             }

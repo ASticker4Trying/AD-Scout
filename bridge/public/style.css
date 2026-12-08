@@ -7,7 +7,7 @@
   --text: #1a1a1a;
   --muted: #444444;
   --border: #767676;
-  --card-border: #b5b5b5;
+  --card-border: #8e8e93;
   --accent: #004da6;
   --accent-text: #ffffff;
   --error: #a40000;
@@ -21,7 +21,7 @@
     --text: #f0f0f0;
     --muted: #c9c9c9;
     --border: #9a9a9a;
-    --card-border: #5a5a5a;
+    --card-border: #636366;
     --accent: #6db3ff;
     --accent-text: #0b1c30;
     --error: #ff9d94;
@@ -217,3 +217,30 @@ section.season h3 { margin-top: 0; }
 
 .progress-line { color: var(--muted); }
 .status-found { font-weight: 650; }
+
+/* Visual accessibility (1.4) */
+
+/* B1: long unbroken tokens (Stremio release names, URLs)
+   must wrap instead of forcing sideways scrolling at high
+   zoom or narrow widths (WCAG reflow). */
+ul.cards > li, section.season, .note, .status-found, .progress-line {
+  overflow-wrap: anywhere;
+}
+
+/* B3: card title links are the main way through the web UI;
+   give them the same 44px target as the buttons. */
+ul.cards > li > a.item-title {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* B2: in Windows forced-colors mode the filled background
+   that marks a pressed toggle is stripped away, so give the
+   pressed state a border and underline that survive. */
+@media (forced-colors: active) {
+  button[aria-pressed="true"] {
+    border: 2px solid Highlight;
+    text-decoration: underline;
+  }
+}

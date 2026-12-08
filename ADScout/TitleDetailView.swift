@@ -9,6 +9,7 @@ struct SeasonRoute: Hashable {
 
 struct TitleDetailView: View {
     @EnvironmentObject private var store: ScoutStore
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let ref: TitleRef
 
     @State private var verdict: TitleVerdict?
@@ -88,12 +89,7 @@ struct TitleDetailView: View {
                     ForEach(vault.versions) { version in
                         if let url = URL(string: version.url) {
                             Link(destination: url) {
-                                HStack {
-                                    Text(version.label)
-                                    Spacer()
-                                    Text("Download")
-                                        .foregroundStyle(.secondary)
-                                }
+                                vaultRowLabel(version)
                             }
                             .accessibilityLabel("Download \(version.label) from Audio Vault")
                         } else {
@@ -119,7 +115,7 @@ struct TitleDetailView: View {
             Section("Keep track") {
                 if onWatchlist {
                     Text("On your watchlist")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                         .accessibilityLabel("\(ref.title) is on your watchlist")
                     Button("Remove from watchlist", role: .destructive) {
                         store.removeFromWatchlist(tmdbId: ref.tmdbId, type: ref.type)
@@ -174,6 +170,37 @@ struct TitleDetailView: View {
         }
     }
 
+    /// One Audio Vault version row: the version label plus
+    /// a Download cue. At accessibility text sizes the cue
+    /// drops below the label instead of squeezing beside it.
+    @ViewBuilder
+    private func vaultRowLabel(_ version: VaultVersion) -> some View {
+        if dynamicTypeSize >= .accessibility1 {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(version.label)
+                downloadCue
+            }
+        } else {
+            HStack {
+                Text(version.label)
+                Spacer()
+                downloadCue
+            }
+        }
+    }
+
+    /// The cue that a Vault row is tappable: "Download" in
+    /// the accent tint plus a trailing chevron.
+    private var downloadCue: some View {
+        HStack(spacing: 4) {
+            Text("Download")
+                .foregroundStyle(Color.accentColor)
+            Image(systemName: "chevron.right")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     /// Each season row drills into its episode list, and
     /// says how far through the season he is.
     private func seasonRow(_ season: Int) -> some View {
@@ -193,16 +220,34 @@ struct TitleDetailView: View {
             stateText = "Not watched"
         }
         return NavigationLink(value: SeasonRoute(ref: ref, season: season)) {
-            HStack {
-                Text("Season \(season)")
-                    .foregroundStyle(.primary)
-                Spacer()
-                if isWatched {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+            if dynamicTypeSize >= .accessibility1 {
+                // At accessibility text sizes the state drops
+                // below the season name instead of squeezing
+                // beside it.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Season \(season)")
+                        .foregroundStyle(.primary)
+                    HStack(spacing: 6) {
+                        if isWatched {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(Color.watchedGreen)
+                        }
+                        Text(stateText)
+                            .foregroundStyle(.primary)
+                    }
                 }
-                Text(stateText)
-                    .foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Text("Season \(season)")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    if isWatched {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.watchedGreen)
+                    }
+                    Text(stateText)
+                        .foregroundStyle(.primary)
+                }
             }
         }
         .accessibilityLabel("Season \(season), \(stateText.lowercased())")

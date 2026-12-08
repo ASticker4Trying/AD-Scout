@@ -18,7 +18,7 @@ struct WatchlistView: View {
                                     .font(.headline)
                                 Text(statusLine(entry))
                                     .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.primary)
                             }
                         }
                         .accessibilityLabel("\(entry.title). \(statusLine(entry)).")

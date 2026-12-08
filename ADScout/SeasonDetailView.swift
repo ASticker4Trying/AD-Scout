@@ -130,12 +130,12 @@ struct SeasonDetailView: View {
                 Spacer()
                 if isWatched {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(Color.watchedGreen)
                     Text("Watched")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                 } else {
                     Text("Not watched")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                 }
             }
         }
