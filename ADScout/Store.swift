@@ -1,5 +1,14 @@
 import Foundation
 
+/// How a newly-described fetch ended: fresh lists, the
+/// bridge doesn't have the endpoint yet (404), or the
+/// bridge couldn't be reached at all.
+enum NewlyFetchOutcome {
+    case success
+    case notAvailable
+    case failed
+}
+
 /// All of AD Scout's state in one Codable JSON snapshot in
 /// Documents, following the same pattern as Dot Coach:
 /// tolerant decoding, atomic writes, one file (adscout.json).
@@ -14,12 +23,22 @@ final class ScoutStore: ObservableObject {
     /// Last good popular-with-AD response, so the Popular
     /// screen opens instantly while a fresh one loads.
     @Published var popularCache: PopularResponse?
+    /// Last good newly-described response, cached the
+    /// same way as the popular lists.
+    @Published var newlyCache: PopularResponse?
     @Published var bridgeURL: String = ScoutStore.defaultBridgeURL
     @Published var bridgeKey: String = ScoutStore.defaultBridgeKey
-    @Published var backgroundChecks: Bool = false
+    @Published var backgroundChecks: Bool = ScoutStore.defaultBackgroundChecks
     /// Set once the first background run has stored its
     /// baseline, so it never notifies about old news.
     @Published var backgroundBaselineDone: Bool = false
+    /// One-time 1.6 migration flags, carried in the
+    /// snapshot: whether the build's background-check
+    /// default has been applied (so a later manual change
+    /// in Settings sticks), and whether the seed titles
+    /// have been resolved onto the watchlist.
+    var backgroundChecksDefaulted: Bool = false
+    var seededTitlesDone: Bool = false
 
     @Published var isChecking: Bool = false
     /// In-memory only: the launch check runs once per opening.
@@ -30,6 +49,16 @@ final class ScoutStore: ObservableObject {
 
     static let defaultBridgeURL = ""
     static let defaultBridgeKey = ""
+    /// Whether background watchlist checks start out on.
+    /// The public build defaults this off — background
+    /// checks are opt-in.
+    static let defaultBackgroundChecks = false
+    /// Titles seeded onto the watchlist by name on first
+    /// launch after the 1.6 update, resolved through the
+    /// normal search flow — no hardcoded ids, so a seed
+    /// can never point at the wrong title. The public
+    /// build seeds nothing.
+    static let seedTitles: [String] = []
 
     var client: BridgeClient {
         BridgeClient(baseURLString: bridgeURL, key: bridgeKey)
@@ -43,14 +72,18 @@ final class ScoutStore: ObservableObject {
         var hits: [Hit] = []
         var seasonCache: [String: SeasonResponse] = [:]
         var popular: PopularResponse?
+        var newly: PopularResponse?
         var bridgeURL: String = ScoutStore.defaultBridgeURL
         var bridgeKey: String = ScoutStore.defaultBridgeKey
-        var backgroundChecks: Bool = false
+        var backgroundChecks: Bool = ScoutStore.defaultBackgroundChecks
         var backgroundBaselineDone: Bool = false
+        var backgroundChecksDefaulted: Bool = false
+        var seededTitlesDone: Bool = false
 
         enum CodingKeys: String, CodingKey {
-            case watchlist, watched, hits, seasonCache, popular, bridgeURL, bridgeKey
+            case watchlist, watched, hits, seasonCache, popular, newly, bridgeURL, bridgeKey
             case backgroundChecks, backgroundBaselineDone
+            case backgroundChecksDefaulted, seededTitlesDone
         }
 
         init() {}
@@ -62,10 +95,13 @@ final class ScoutStore: ObservableObject {
             hits = try c.decodeIfPresent([Hit].self, forKey: .hits) ?? []
             seasonCache = try c.decodeIfPresent([String: SeasonResponse].self, forKey: .seasonCache) ?? [:]
             popular = try c.decodeIfPresent(PopularResponse.self, forKey: .popular)
+            newly = try c.decodeIfPresent(PopularResponse.self, forKey: .newly)
             bridgeURL = try c.decodeIfPresent(String.self, forKey: .bridgeURL) ?? ScoutStore.defaultBridgeURL
             bridgeKey = try c.decodeIfPresent(String.self, forKey: .bridgeKey) ?? ScoutStore.defaultBridgeKey
-            backgroundChecks = try c.decodeIfPresent(Bool.self, forKey: .backgroundChecks) ?? false
+            backgroundChecks = try c.decodeIfPresent(Bool.self, forKey: .backgroundChecks) ?? ScoutStore.defaultBackgroundChecks
             backgroundBaselineDone = try c.decodeIfPresent(Bool.self, forKey: .backgroundBaselineDone) ?? false
+            backgroundChecksDefaulted = try c.decodeIfPresent(Bool.self, forKey: .backgroundChecksDefaulted) ?? false
+            seededTitlesDone = try c.decodeIfPresent(Bool.self, forKey: .seededTitlesDone) ?? false
         }
     }
 
@@ -76,6 +112,16 @@ final class ScoutStore: ObservableObject {
 
     init() {
         load()
+        // One-time 1.6 default: builds whose default is
+        // background checks ON apply that default once —
+        // on a fresh install and on the first launch after
+        // updating — then never again, so turning them off
+        // in Settings sticks.
+        if !backgroundChecksDefaulted {
+            backgroundChecks = ScoutStore.defaultBackgroundChecks
+            backgroundChecksDefaulted = true
+            save()
+        }
     }
 
     func load() {
@@ -86,10 +132,13 @@ final class ScoutStore: ObservableObject {
         hits = snap.hits
         seasonCache = snap.seasonCache
         popularCache = snap.popular
+        newlyCache = snap.newly
         bridgeURL = snap.bridgeURL
         bridgeKey = snap.bridgeKey
         backgroundChecks = snap.backgroundChecks
         backgroundBaselineDone = snap.backgroundBaselineDone
+        backgroundChecksDefaulted = snap.backgroundChecksDefaulted
+        seededTitlesDone = snap.seededTitlesDone
     }
 
     func save() {
@@ -99,10 +148,13 @@ final class ScoutStore: ObservableObject {
         snap.hits = hits
         snap.seasonCache = seasonCache
         snap.popular = popularCache
+        snap.newly = newlyCache
         snap.bridgeURL = bridgeURL
         snap.bridgeKey = bridgeKey
         snap.backgroundChecks = backgroundChecks
         snap.backgroundBaselineDone = backgroundBaselineDone
+        snap.backgroundChecksDefaulted = backgroundChecksDefaulted
+        snap.seededTitlesDone = seededTitlesDone
         if let data = try? JSONEncoder().encode(snap) {
             try? data.write(to: fileURL, options: .atomic)
         }
@@ -171,6 +223,44 @@ final class ScoutStore: ObservableObject {
     func clearHits(tmdbId: Int, type: String) {
         hits.removeAll { $0.tmdbId == tmdbId && $0.type == type }
         save()
+    }
+
+    /// One-time seed (1.6): resolves each name in
+    /// `seedTitles` through the normal search flow and
+    /// puts the best match on the watchlist, so a title
+    /// the user asked to be watched is watched from the
+    /// first launch after the update. An exact title match wins;
+    /// otherwise the top result. Marked done only when
+    /// every search actually reached the bridge — if the
+    /// bridge is down, it retries on the next launch
+    /// instead of silently never seeding.
+    func seedWatchlistIfNeeded() async {
+        guard !seededTitlesDone else { return }
+        guard !ScoutStore.seedTitles.isEmpty else {
+            seededTitlesDone = true
+            save()
+            return
+        }
+        var allResolved = true
+        for name in ScoutStore.seedTitles {
+            do {
+                let results = try await client.search(query: name)
+                guard let match = results.first(where: {
+                    $0.title.caseInsensitiveCompare(name) == .orderedSame
+                }) ?? results.first else { continue }
+                guard watchEntry(tmdbId: match.tmdbId, type: match.type) == nil else { continue }
+                let verdict = (try? await client.title(tmdbId: match.tmdbId, type: match.type))
+                    ?? TitleVerdict(tmdbId: match.tmdbId, type: match.type,
+                                    title: match.title, year: match.year, seasons: nil)
+                addToWatchlist(verdict)
+            } catch {
+                allResolved = false
+            }
+        }
+        if allResolved {
+            seededTitlesDone = true
+            save()
+        }
     }
 
     // MARK: - Watched
@@ -345,6 +435,28 @@ final class ScoutStore: ObservableObject {
             save()
         }
         return true
+    }
+
+    // MARK: - Newly described
+
+    /// Fetches the newly-described lists and caches the
+    /// result like the popular lists. A 404 means the
+    /// bridge doesn't serve the endpoint yet — a state
+    /// the screen reports honestly, distinct from the
+    /// bridge being unreachable.
+    func refreshNewlyDescribed() async -> NewlyFetchOutcome {
+        do {
+            let response = try await client.newlyDescribed()
+            if response != newlyCache, !response.isEmpty || newlyCache == nil {
+                newlyCache = response
+                save()
+            }
+            return .success
+        } catch BridgeError.http(404) {
+            return .notAvailable
+        } catch {
+            return .failed
+        }
     }
 
     // MARK: - Continue watching

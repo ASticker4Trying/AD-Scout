@@ -45,6 +45,19 @@ struct HomeView: View {
                         }
                     }
                     .accessibilityLabel("Popular with audio description. Browse the most popular movies and shows that have audio description.")
+
+                    NavigationLink {
+                        NewlyDescribedView()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Newly described")
+                                .font(.headline)
+                            Text("Movies and shows that just gained audio description, and where to hear it.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel("Newly described. Browse movies and shows that just gained audio description.")
                 }
 
                 Section {
@@ -64,6 +77,8 @@ struct HomeView: View {
                                 }
                             }
                             .accessibilityLabel("\(hit.title). \(hit.reason).")
+                            .titleRowQuickActions(ref: hit.ref, store: store)
+                            .titleRowSwipeActions(ref: hit.ref, store: store)
                         }
                     }
                 } header: {

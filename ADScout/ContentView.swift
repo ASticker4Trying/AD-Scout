@@ -36,7 +36,18 @@ struct ContentView: View {
             // opening so Home's "New for you" is current.
             guard !store.didLaunchCheck else { return }
             store.didLaunchCheck = true
-            if store.backgroundChecks { BackgroundCheck.schedule() }
+            if store.backgroundChecks {
+                // Asking is idempotent, and the 1.6
+                // default can turn checks on without a
+                // visit to Settings, where the ask used to
+                // live.
+                BackgroundCheck.requestNotificationPermission()
+                BackgroundCheck.schedule()
+            }
+            // One-time seed titles (1.6), resolved before
+            // the check so a seeded title gets its silent
+            // baseline from the same pass.
+            await store.seedWatchlistIfNeeded()
             let fresh = await store.checkWatchlist()
             if !fresh.isEmpty {
                 Announce.post("\(fresh.count) new \(fresh.count == 1 ? "hit" : "hits") on your watchlist. See New for you on Home.")

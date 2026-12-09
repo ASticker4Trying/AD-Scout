@@ -61,6 +61,8 @@ struct PopularView: View {
                         }
                         .accessibilityLabel(accessibilityLine(item))
                         .accessibilityFocused($focusedItem, equals: item.id)
+                        .titleRowQuickActions(ref: item.ref(as: currentType), store: store)
+                        .titleRowSwipeActions(ref: item.ref(as: currentType), store: store)
                     }
                 }
             }

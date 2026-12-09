@@ -60,6 +60,8 @@ struct SearchView: View {
                             }
                             .accessibilityLabel(accessibilityLine(item))
                             .accessibilityFocused($focusedResult, equals: item.id)
+                            .titleRowQuickActions(ref: item.ref, store: store)
+                            .titleRowSwipeActions(ref: item.ref, store: store)
                         }
                     }
                 }

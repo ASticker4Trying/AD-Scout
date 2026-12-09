@@ -428,8 +428,11 @@ struct WatchedEntry: Codable, Identifiable, Equatable {
     }
 
     /// Season numbers that count as fully watched.
+    /// Specials (season 0) never count toward the show's
+    /// main season totals, so they are filtered out here
+    /// and in the lines built from this list.
     var seasonsWatched: [Int] {
-        seasonProgress.filter { $0.isWatched }.map { $0.season }.sorted()
+        seasonProgress.filter { $0.season >= 1 && $0.isWatched }.map { $0.season }.sorted()
     }
 
     var hasAnyProgress: Bool {

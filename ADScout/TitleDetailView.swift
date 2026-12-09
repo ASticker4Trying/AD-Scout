@@ -15,6 +15,9 @@ struct TitleDetailView: View {
     @State private var verdict: TitleVerdict?
     @State private var isLoading = true
     @State private var loadFailed = false
+    /// Set when the season-0 probe finds episodes: the
+    /// show has specials worth listing (1.6).
+    @State private var specialsFound = false
 
     /// Where VoiceOver focus lands after an action replaces
     /// the control it was standing on (the watchlist and
@@ -37,6 +40,20 @@ struct TitleDetailView: View {
 
     private var totalSeasons: Int? {
         verdict?.seasons ?? watchedEntry?.totalSeasons
+    }
+
+    /// Whether this show has a Specials season (season 0)
+    /// to list: the probe found episodes, a cached episode
+    /// list for season 0 is non-empty, or he already has
+    /// specials progress. Shows with no season 0 simply
+    /// never satisfy any of these.
+    private var hasSpecials: Bool {
+        if specialsFound { return true }
+        if watchedEntry?.progress(for: 0) != nil { return true }
+        if let cached = store.cachedSeason(tmdbId: ref.tmdbId, season: 0) {
+            return !cached.episodes.isEmpty
+        }
+        return false
     }
 
     /// The verdict actions act on; falls back to a stub
@@ -157,11 +174,18 @@ struct TitleDetailView: View {
 
             if ref.type == "tv" {
                 Section("Seasons") {
+                    // Specials (season 0) list first when
+                    // the show has them; they keep their
+                    // own tracking and never count toward
+                    // the main season totals.
+                    if hasSpecials {
+                        seasonRow(0)
+                    }
                     if let total = totalSeasons, total > 0 {
                         ForEach(1...total, id: \.self) { season in
                             seasonRow(season)
                         }
-                    } else {
+                    } else if !hasSpecials {
                         Text("Season count unavailable.")
                             .foregroundStyle(.secondary)
                     }
@@ -179,6 +203,28 @@ struct TitleDetailView: View {
                 verdict = cached
             }
             await reload()
+            if ref.type == "tv" {
+                await probeSpecials()
+            }
+        }
+    }
+
+    /// Asks the bridge for season 0 once, so shows with
+    /// specials grow a Specials row and shows without one
+    /// never show an empty row. The bridge caches the
+    /// answer server-side, and a found list is cached in
+    /// the snapshot like any other season's.
+    private func probeSpecials() async {
+        if let cached = store.cachedSeason(tmdbId: ref.tmdbId, season: 0) {
+            specialsFound = !cached.episodes.isEmpty
+            return
+        }
+        guard let response = try? await store.client.season(tmdbId: ref.tmdbId, season: 0) else {
+            return // unreachable or no season 0: no row
+        }
+        if !response.episodes.isEmpty {
+            store.cacheSeason(response)
+            specialsFound = true
         }
     }
 
@@ -311,13 +357,14 @@ struct TitleDetailView: View {
         } else {
             stateText = "Not watched"
         }
+        let name = season == 0 ? "Specials" : "Season \(season)"
         return NavigationLink(value: SeasonRoute(ref: ref, season: season)) {
             if dynamicTypeSize >= .accessibility1 {
                 // At accessibility text sizes the state drops
                 // below the season name instead of squeezing
                 // beside it.
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Season \(season)")
+                    Text(name)
                         .foregroundStyle(.primary)
                     HStack(spacing: 6) {
                         if isWatched {
@@ -330,7 +377,7 @@ struct TitleDetailView: View {
                 }
             } else {
                 HStack {
-                    Text("Season \(season)")
+                    Text(name)
                         .foregroundStyle(.primary)
                     Spacer()
                     if isWatched {
@@ -342,8 +389,8 @@ struct TitleDetailView: View {
                 }
             }
         }
-        .accessibilityLabel("Season \(season), \(stateText.lowercased())")
-        .accessibilityHint("Double tap to open the episode list for season \(season)")
+        .accessibilityLabel("\(name), \(stateText.lowercased())")
+        .accessibilityHint("Double tap to open the episode list for \(season == 0 ? "the specials" : "season \(season)")")
     }
 
     /// The summary to show: the title response's overview

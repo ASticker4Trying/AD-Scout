@@ -100,6 +100,17 @@ struct BridgeClient {
         return try await get(path: "/adscout/popular", queryItems: [], session: slowSession)
     }
 
+    /// Movies and shows that most recently gained AD,
+    /// per the Audio Description Project's recent
+    /// additions. Same payload shape as /adscout/popular
+    /// (see docs/newly-described-endpoint.md). Uses the
+    /// slow session for the same reason. Bridges that
+    /// don't serve it yet answer 404, which `get` surfaces
+    /// as BridgeError.http(404).
+    func newlyDescribed() async throws -> PopularResponse {
+        return try await get(path: "/adscout/newly-described", queryItems: [], session: slowSession)
+    }
+
     /// Cheap reachability check for Settings' Test
     /// connection button: the bridge's open /health route,
     /// with a short timeout so a dead address fails fast.

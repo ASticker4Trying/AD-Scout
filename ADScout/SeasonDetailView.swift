@@ -22,6 +22,17 @@ struct SeasonDetailView: View {
     }
     @AccessibilityFocusState private var focus: FocusTarget?
 
+    /// Display name for this season: season 0 is the
+    /// Specials everywhere it is named (1.6).
+    private var seasonName: String {
+        season == 0 ? "Specials" : "Season \(season)"
+    }
+
+    /// Mid-sentence form: "season 2" / "the specials".
+    private var seasonPhrase: String {
+        season == 0 ? "the specials" : "season \(season)"
+    }
+
     private var entry: WatchedEntry? {
         store.watchedEntry(tmdbId: ref.tmdbId, type: ref.type)
     }
@@ -72,9 +83,9 @@ struct SeasonDetailView: View {
                     .accessibilityFocused($focus, equals: .progress)
                 Button("Mark whole season watched") {
                     store.setSeasonComplete(actionVerdict, season: season, complete: true)
-                    Announce.post("Season \(season) of \(ref.title) marked watched.")
+                    Announce.post("\(seasonName) of \(ref.title) marked watched.")
                 }
-                .accessibilityLabel("Mark all of season \(season) of \(ref.title) as watched")
+                .accessibilityLabel("Mark all of \(seasonPhrase) of \(ref.title) as watched")
                 if let next = nextUnwatched {
                     Button("Jump to next unwatched episode") {
                         focus = .episode(next)
@@ -82,13 +93,13 @@ struct SeasonDetailView: View {
                     .accessibilityLabel("Jump to episode \(next), the next unwatched episode")
                 }
                 if let progress = progress, progress.hasProgress {
-                    Button("Clear season", role: .destructive) {
+                    Button(season == 0 ? "Clear specials" : "Clear season", role: .destructive) {
                         confirmClear = true
                     }
-                    .accessibilityLabel("Clear all watched progress for season \(season)")
+                    .accessibilityLabel("Clear all watched progress for \(seasonPhrase)")
                 }
             } header: {
-                Text("Season \(season)")
+                Text(seasonName)
             }
 
             Section("Episodes") {
@@ -114,21 +125,21 @@ struct SeasonDetailView: View {
                 }
             }
         }
-        .navigationTitle("\(ref.title) — Season \(season)")
+        .navigationTitle("\(ref.title) — \(seasonName)")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Clear season \(season)?",
+        .confirmationDialog("Clear \(seasonPhrase)?",
                             isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear season", role: .destructive) {
+            Button(season == 0 ? "Clear specials" : "Clear season", role: .destructive) {
                 store.clearSeason(actionVerdict, season: season)
                 // The button that opened this dialog is
                 // gone now; land focus on the progress line
                 // and say what happened (F10).
-                Announce.post("Season \(season) progress cleared.")
+                Announce.post("\(seasonName) progress cleared.")
                 focus = .progress
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This removes every watched mark for season \(season) of \(ref.title).")
+            Text("This removes every watched mark for \(seasonPhrase) of \(ref.title).")
         }
         .task {
             let hadCache = store.cachedSeason(tmdbId: ref.tmdbId, season: season) != nil
@@ -212,7 +223,7 @@ struct SeasonDetailView: View {
             return "No episodes watched yet."
         }
         if progress.markedComplete {
-            return "Season marked watched as a whole."
+            return "\(seasonName) marked watched as a whole."
         }
         if progress.isWatched, let count = episodeCount {
             return "All \(count) episodes watched."
@@ -247,7 +258,7 @@ struct SeasonDetailView: View {
             seasonInfo = fresh
             store.cacheSeason(fresh)
             if announceLoad {
-                Announce.post("\(fresh.episodes.count) \(fresh.episodes.count == 1 ? "episode" : "episodes") loaded for season \(season).")
+                Announce.post("\(fresh.episodes.count) \(fresh.episodes.count == 1 ? "episode" : "episodes") loaded for \(seasonPhrase).")
                 focusNextUnwatchedIfNeeded()
             }
         } catch {

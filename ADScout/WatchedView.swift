@@ -138,10 +138,13 @@ struct WatchedView: View {
             lines.append(line)
         } else if let season = entry.inProgressSeasons.first {
             let watched = season.watchedEpisodes.count
+            // Season 0 is the Specials (1.6) — named, and
+            // never part of the main season lines above.
+            let name = season.season == 0 ? "Specials" : "Season \(season.season)"
             if let count = store.knownEpisodeCount(entry, season: season.season) {
-                lines.append("Season \(season.season) in progress · \(watched) of \(count) episodes")
+                lines.append("\(name) in progress · \(watched) of \(count) episodes")
             } else {
-                lines.append("Season \(season.season) in progress · \(watched) \(watched == 1 ? "episode" : "episodes") watched")
+                lines.append("\(name) in progress · \(watched) \(watched == 1 ? "episode" : "episodes") watched")
             }
         }
         return lines
