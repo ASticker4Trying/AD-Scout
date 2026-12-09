@@ -332,7 +332,8 @@ async function adscoutSearch(C, q) {
       };
     });
 }
-async function adscoutTitle(C, tmdbId, type) {
+async function adscoutTitle(C, tmdbId, type, region) {
+  const reg = region || 'US';
   const d = await tmdbFetch(C, '/' + type + '/' + tmdbId, { append_to_response: 'external_ids' });
   const date = d.release_date || d.first_air_date || '';
   const title = d.title || d.name || '';
@@ -340,17 +341,59 @@ async function adscoutTitle(C, tmdbId, type) {
   const imdbId = (d.external_ids && d.external_ids.imdb_id) || d.imdb_id || null;
   const seasons = type === 'tv' ? (typeof d.number_of_seasons === 'number' ? d.number_of_seasons : null) : null;
   const wrap = (p, fallback) => p.catch(() => fallback);
-  const [adp, vault, stremio] = await Promise.all([
+  const [adp, vault, stremio, providers] = await Promise.all([
     wrap(adpLookup(C, { title, originalTitle: d.original_title || d.original_name || '', type, year, imdbId }), { status: 'unavailable', services: [] }),
     wrap(vaultLookup(C, { title, type, year }), { status: 'unavailable', versions: [] }),
     wrap(stremioLookup(C, imdbId, type), { status: 'unavailable', bestName: null }),
+    wrap(adscoutProviders(C, tmdbId, type, reg), { region: reg, status: 'unavailable', flatrate: [], ads: [], rent: [], buy: [] }),
   ]);
   return {
     tmdbId, type, title, year, imdbId, seasons,
     overview: d.overview || '',
     showStatus: type === 'tv' ? (d.status || null) : null,
-    adp, vault, stremio,
+    adp, vault, stremio, providers,
   };
+}
+
+// Regional watch providers (TMDB /{type}/{id}/watch/providers):
+// availability only \u2014 TMDB does not say whether the
+// audio-described track is offered there; the ADP verdict
+// stays the AD verdict. Cached in memory ~24 h per
+// title+type+region, like the season lists.
+const providersCache = new Map();
+const PROVIDERS_TTL_MS = 24 * 3600e3;
+function providerNames(list) {
+  const seen = new Set();
+  const names = [];
+  for (const p of list || []) {
+    const name = String((p && p.provider_name) || '').trim();
+    if (name && !seen.has(name)) { seen.add(name); names.push(name); }
+  }
+  return names;
+}
+async function adscoutProviders(C, tmdbId, type, region) {
+  const key = tmdbId + '|' + type + '|' + region;
+  const hit = providersCache.get(key);
+  if (hit && Date.now() - hit.at < PROVIDERS_TTL_MS) return hit.result;
+  const j = await tmdbFetch(C, '/' + type + '/' + tmdbId + '/watch/providers', {});
+  const entry = (j.results || {})[region];
+  let result;
+  if (!entry) {
+    result = { region, status: 'none', flatrate: [], ads: [], rent: [], buy: [] };
+  } else {
+    result = {
+      region, status: 'found',
+      flatrate: providerNames(entry.flatrate),
+      ads: providerNames(entry.ads),
+      rent: providerNames(entry.rent),
+      buy: providerNames(entry.buy),
+    };
+    if (!result.flatrate.length && !result.ads.length && !result.rent.length && !result.buy.length) {
+      result.status = 'none';
+    }
+  }
+  providersCache.set(key, { at: Date.now(), result });
+  return result;
 }
 
 // Season episode lists (TMDB /tv/{id}/season/{n}); episode lists
@@ -588,7 +631,9 @@ async function handleRequest(request, C) {
         }
         if (!tmdbKey(C.cfg)) return json(500, { error: 'TMDB key not configured on bridge' });
         try {
-          return json(200, await adscoutTitle(C, tmdbId, type));
+          const regionRaw = (url.searchParams.get('region') || 'US').toUpperCase();
+          const region = /^[A-Z]{2}$/.test(regionRaw) ? regionRaw : 'US';
+          return json(200, await adscoutTitle(C, tmdbId, type, region));
         } catch (e) {
           return json(502, { error: 'Title lookup failed: ' + e.message });
         }

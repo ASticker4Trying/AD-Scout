@@ -50,7 +50,7 @@ struct ContentView: View {
             await store.seedWatchlistIfNeeded()
             let fresh = await store.checkWatchlist()
             if !fresh.isEmpty {
-                Announce.post("\(fresh.count) new \(fresh.count == 1 ? "hit" : "hits") on your watchlist. See New for you on Home.")
+                Announce.post("\(fresh.count) new \(fresh.count == 1 ? "hit" : "hits"). See New for you on Home.")
             }
         }
     }

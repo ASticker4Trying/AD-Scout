@@ -58,6 +58,19 @@ struct HomeView: View {
                         }
                     }
                     .accessibilityLabel("Newly described. Browse movies and shows that just gained audio description.")
+
+                    NavigationLink {
+                        RecentlyViewedView()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Recently viewed")
+                                .font(.headline)
+                            Text("The last titles you checked, with their verdicts — available even when your PC is off.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel("Recently viewed. Re-open the last titles you checked, with their verdicts and when you last checked them.")
                 }
 
                 Section {

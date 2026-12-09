@@ -73,12 +73,18 @@ struct BridgeClient {
         return response.results
     }
 
-    func title(tmdbId: Int, type: String) async throws -> TitleVerdict {
+    /// The region only steers the bridge's TMDB
+    /// watch-providers lookup (1.7); the AD verdict itself
+    /// is region-independent. Bridges older than 1.7
+    /// ignore the parameter and simply return no
+    /// providers field.
+    func title(tmdbId: Int, type: String, region: String = "US") async throws -> TitleVerdict {
         return try await get(
             path: "/adscout/title",
             queryItems: [
                 URLQueryItem(name: "tmdbId", value: String(tmdbId)),
-                URLQueryItem(name: "type", value: type)
+                URLQueryItem(name: "type", value: type),
+                URLQueryItem(name: "region", value: region)
             ]
         )
     }

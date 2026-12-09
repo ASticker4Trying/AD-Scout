@@ -39,6 +39,17 @@ final class ScoutStore: ObservableObject {
     /// have been resolved onto the watchlist.
     var backgroundChecksDefaulted: Bool = false
     var seededTitlesDone: Bool = false
+    /// 1.7: the streaming services the user has (canonical
+    /// names from ServiceCatalog), used to rank the title
+    /// page's best-way-to-watch list. Empty = no ranking,
+    /// behavior exactly as before.
+    @Published var myServices: [String] = []
+    /// 1.7: the region for the TMDB watch-providers
+    /// lookup, a two-letter country code.
+    @Published var region: String = "US"
+    /// 1.7: the offline verdict history — the last 20
+    /// titles whose verdicts were fetched, newest first.
+    @Published var recentlyViewed: [RecentEntry] = []
 
     @Published var isChecking: Bool = false
     /// In-memory only: the launch check runs once per opening.
@@ -79,11 +90,15 @@ final class ScoutStore: ObservableObject {
         var backgroundBaselineDone: Bool = false
         var backgroundChecksDefaulted: Bool = false
         var seededTitlesDone: Bool = false
+        var myServices: [String] = []
+        var region: String = "US"
+        var recentlyViewed: [RecentEntry] = []
 
         enum CodingKeys: String, CodingKey {
             case watchlist, watched, hits, seasonCache, popular, newly, bridgeURL, bridgeKey
             case backgroundChecks, backgroundBaselineDone
             case backgroundChecksDefaulted, seededTitlesDone
+            case myServices, region, recentlyViewed
         }
 
         init() {}
@@ -102,6 +117,9 @@ final class ScoutStore: ObservableObject {
             backgroundBaselineDone = try c.decodeIfPresent(Bool.self, forKey: .backgroundBaselineDone) ?? false
             backgroundChecksDefaulted = try c.decodeIfPresent(Bool.self, forKey: .backgroundChecksDefaulted) ?? false
             seededTitlesDone = try c.decodeIfPresent(Bool.self, forKey: .seededTitlesDone) ?? false
+            myServices = try c.decodeIfPresent([String].self, forKey: .myServices) ?? []
+            region = try c.decodeIfPresent(String.self, forKey: .region) ?? "US"
+            recentlyViewed = try c.decodeIfPresent([RecentEntry].self, forKey: .recentlyViewed) ?? []
         }
     }
 
@@ -139,6 +157,9 @@ final class ScoutStore: ObservableObject {
         backgroundBaselineDone = snap.backgroundBaselineDone
         backgroundChecksDefaulted = snap.backgroundChecksDefaulted
         seededTitlesDone = snap.seededTitlesDone
+        myServices = snap.myServices
+        region = snap.region
+        recentlyViewed = snap.recentlyViewed
     }
 
     func save() {
@@ -155,6 +176,9 @@ final class ScoutStore: ObservableObject {
         snap.backgroundBaselineDone = backgroundBaselineDone
         snap.backgroundChecksDefaulted = backgroundChecksDefaulted
         snap.seededTitlesDone = seededTitlesDone
+        snap.myServices = myServices
+        snap.region = region
+        snap.recentlyViewed = recentlyViewed
         if let data = try? JSONEncoder().encode(snap) {
             try? data.write(to: fileURL, options: .atomic)
         }
@@ -172,9 +196,30 @@ final class ScoutStore: ObservableObject {
 
     /// Best verdict we already hold for a title, if any —
     /// used so the detail screen can show last-known answers
-    /// when the bridge can't be reached.
+    /// when the bridge can't be reached. The watchlist copy
+    /// wins; the recently-viewed history (1.7) is the
+    /// fallback, so any title he has checked before opens
+    /// with its last known answers.
     func cachedVerdict(tmdbId: Int, type: String) -> TitleVerdict? {
-        watchEntry(tmdbId: tmdbId, type: type)?.verdict
+        if let verdict = watchEntry(tmdbId: tmdbId, type: type)?.verdict {
+            return verdict
+        }
+        return recentlyViewed.first { $0.tmdbId == tmdbId && $0.type == type }?.verdict
+    }
+
+    // MARK: - My services & region (1.7)
+
+    func hasService(_ service: String) -> Bool {
+        myServices.contains(service)
+    }
+
+    func setService(_ service: String, on: Bool) {
+        if on {
+            if !myServices.contains(service) { myServices.append(service) }
+        } else {
+            myServices.removeAll { $0 == service }
+        }
+        save()
     }
 
     // MARK: - Watchlist
@@ -215,9 +260,28 @@ final class ScoutStore: ObservableObject {
         if let index = watched.firstIndex(where: { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }),
            let seasons = verdict.seasons {
             watched[index].totalSeasons = seasons
+            // He has seen the current season count on the
+            // title page, so it is no longer news (1.7).
+            watched[index].lastKnownSeasonCount = seasons
         }
+        recordRecent(verdict)
         hits.removeAll { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }
         save()
+    }
+
+    /// Adds a fetched verdict to the offline history
+    /// (1.7): newest first, one entry per title, capped
+    /// at 20.
+    private func recordRecent(_ verdict: TitleVerdict) {
+        recentlyViewed.removeAll { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }
+        recentlyViewed.insert(RecentEntry(
+            tmdbId: verdict.tmdbId, type: verdict.type,
+            title: verdict.title, year: verdict.year,
+            verdict: verdict, lastChecked: Date()
+        ), at: 0)
+        if recentlyViewed.count > 20 {
+            recentlyViewed = Array(recentlyViewed.prefix(20))
+        }
     }
 
     func clearHits(tmdbId: Int, type: String) {
@@ -541,19 +605,19 @@ final class ScoutStore: ObservableObject {
     }
 
     /// Re-fetches every watchlist title, stores the fresh
-    /// verdicts, and records any hits. Returns the new hits.
-    /// Used by the launch check, "Check now", and the
-    /// background task alike.
+    /// verdicts, and records any hits. Also runs the
+    /// new-season check over in-progress watched shows
+    /// (1.7). Returns the new hits. Used by the launch
+    /// check, "Check now", and the background task alike.
     @discardableResult
     func checkWatchlist() async -> [Hit] {
-        guard !watchlist.isEmpty else { return [] }
         isChecking = true
         defer { isChecking = false }
         var fresh: [Hit] = []
         let bridge = client
         for index in watchlist.indices {
             let entry = watchlist[index]
-            guard let verdict = try? await bridge.title(tmdbId: entry.tmdbId, type: entry.type) else {
+            guard let verdict = try? await bridge.title(tmdbId: entry.tmdbId, type: entry.type, region: region) else {
                 continue // bridge unreachable: keep last-known, try again next time
             }
             fresh.append(contentsOf: ScoutStore.newHits(old: entry.verdict, new: verdict))
@@ -562,10 +626,49 @@ final class ScoutStore: ObservableObject {
             watchlist[index].title = verdict.title
             watchlist[index].year = verdict.year
         }
+        fresh.append(contentsOf: await checkForNewSeasons(bridge: bridge))
         for hit in fresh where !hits.contains(hit) {
             hits.append(hit)
         }
         save()
+        return fresh
+    }
+
+    // MARK: - New-season check (1.7)
+
+    /// For each show on the Watched list that is in
+    /// progress (started, not fully watched), compares the
+    /// bridge's current season count against the stored
+    /// one. A season beyond the stored count is news —
+    /// exactly once: the stored count is updated in the
+    /// same pass, so the same season never alerts twice.
+    /// Movies and fully-watched shows are skipped.
+    private func checkForNewSeasons(bridge: BridgeClient) async -> [Hit] {
+        var fresh: [Hit] = []
+        for index in watched.indices {
+            let entry = watched[index]
+            guard entry.type == "tv", entry.hasAnyProgress, !entry.isFullyWatched else { continue }
+            guard let verdict = try? await bridge.title(tmdbId: entry.tmdbId, type: "tv", region: region),
+                  let seasons = verdict.seasons else {
+                continue // bridge unreachable: keep last-known, try again next time
+            }
+            let stored = entry.lastKnownSeasonCount ?? entry.totalSeasons
+            if let stored = stored, seasons > stored {
+                let hit = Hit(
+                    tmdbId: entry.tmdbId, type: "tv", title: entry.title,
+                    reason: "Season \(seasons) of \(entry.title) now exists — check if it has audio description",
+                    date: Date()
+                )
+                if !hits.contains(hit), !fresh.contains(hit) {
+                    fresh.append(hit)
+                }
+            }
+            watched[index].lastKnownSeasonCount = seasons
+            watched[index].totalSeasons = seasons
+            if let cached = cachedSeason(tmdbId: entry.tmdbId, season: seasons) {
+                watched[index].lastKnownLatestEpisodeCount = cached.episodes.count
+            }
+        }
         return fresh
     }
 }

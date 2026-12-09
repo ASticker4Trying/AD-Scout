@@ -67,8 +67,36 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("AD Scout 1.6 (build 7)")
-                        .accessibilityLabel("AD Scout version 1.6, build 7")
+                    ForEach(ServiceCatalog.all, id: \.self) { service in
+                        Toggle(service, isOn: Binding(
+                            get: { store.hasService(service) },
+                            set: { store.setService(service, on: $0) }
+                        ))
+                        .accessibilityLabel("I have \(service)")
+                    }
+                } header: {
+                    Text("My services")
+                } footer: {
+                    Text("Pick the streaming services you have. Title pages then put your services first in Best way to watch, ahead of free services, Audio Vault, and your Stremio.")
+                }
+
+                Section {
+                    Picker("Region", selection: $store.region) {
+                        ForEach(ScoutRegion.all) { region in
+                            Text(region.name).tag(region.code)
+                        }
+                    }
+                    .accessibilityLabel("Region for availability lists")
+                    .onChange(of: store.region) { _, _ in store.save() }
+                } header: {
+                    Text("Region")
+                } footer: {
+                    Text("Title pages list where a title can be watched in this region, from TMDB. That list doesn't confirm audio description there — the audio description verdict always comes from the US listings.")
+                }
+
+                Section {
+                    Text("AD Scout 1.7 (build 8)")
+                        .accessibilityLabel("AD Scout version 1.7, build 8")
                 } header: {
                     Text("About")
                 }

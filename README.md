@@ -9,6 +9,9 @@ AD Scout answers that question in one place. Search any movie or TV show and you
 - **The best AD-tagged release** your own Stremio setup (AIOStreams) can find, when you connect one
 - A **Popular with audio description** browse list — the current most-watched movies and shows that are confirmed to have AD, and where
 - A **watchlist** that keeps an eye on titles for you, plus a **watched list** with a per-episode tracker for shows
+- A **Best way to watch** ranking — tell AD Scout which streaming services you have, and title pages put yours first, ahead of free services, Audio Vault, and Stremio
+- **Regional availability** — pick a region (US, UK, Japan, Germany, Canada, Australia) and see where a title can be watched there, from TMDB. Availability only: TMDB can't confirm audio description in a region, so the AD verdict itself always comes from the US listings
+- **New-season alerts** for shows you are partway through, and a **Recently viewed** history that keeps the last 20 verdicts on the phone, readable even when your bridge is off
 
 AD Scout was designed VoiceOver-first by a blind user, for blind users. Every screen is built to be read, not looked at.
 

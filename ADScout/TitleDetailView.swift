@@ -160,6 +160,19 @@ struct TitleDetailView: View {
                     .accessibilityFocused($focus, equals: .verdict)
             }
 
+            // Ranked routes (1.7): only when he has picked
+            // his services in Settings. With none picked,
+            // this section never appears and the page
+            // behaves exactly as before.
+            if !bestWayLines.isEmpty {
+                Section("Best way to watch") {
+                    ForEach(bestWayLines, id: \.self) { line in
+                        Text(line)
+                            .accessibilityLabel(line)
+                    }
+                }
+            }
+
             vaultSections
 
             Section("Your Stremio") {
@@ -170,6 +183,14 @@ struct TitleDetailView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            // Regional availability (1.7): TMDB's provider
+            // list for the region picked in Settings.
+            // Availability only — the honesty line under the
+            // list says what it does and doesn't prove.
+            Section("Watch in \(ScoutRegion.name(for: store.region))") {
+                providersContent
             }
 
             if ref.type == "tv" {
@@ -207,6 +228,91 @@ struct TitleDetailView: View {
                 await probeSpecials()
             }
         }
+        // Changing the region in Settings re-asks the
+        // bridge, so the Watch-in section matches the
+        // region it names (1.7).
+        .onChange(of: store.region) { _, _ in
+            Task { await reload() }
+        }
+    }
+
+    // MARK: - Best way to watch (1.7)
+
+    /// The ranked routes, best first: ADP services he has,
+    /// then genuinely free-with-ads ADP services, then the
+    /// rest of the ADP list in its listed order, then
+    /// Audio Vault, then his Stremio. Empty when he has
+    /// picked no services, or when no described route was
+    /// found at all.
+    private var bestWayLines: [String] {
+        guard !store.myServices.isEmpty, let verdict = verdict else { return [] }
+        var lines: [String] = []
+        if verdict.adp.status == "found" {
+            let services = verdict.adp.services
+            let owned = services.filter { ServiceCatalog.isOwned($0, myServices: store.myServices) }
+            let free = services.filter { !owned.contains($0) && ServiceCatalog.isFree($0) }
+            let rest = services.filter { !owned.contains($0) && !free.contains($0) }
+            for service in owned {
+                lines.append("On \(service), which you have — with audio description")
+            }
+            for service in free {
+                lines.append("On \(service), free with ads — with audio description")
+            }
+            for service in rest {
+                lines.append("Also with audio description on \(service)")
+            }
+        }
+        if verdict.vault.status == "found" {
+            let count = verdict.vault.versions.count
+            lines.append(count == 1
+                ? "On Audio Vault — 1 version to download"
+                : "On Audio Vault — \(count) versions to download")
+        }
+        if let name = verdict.stremio.foundName {
+            lines.append("Your Stremio has an AD-tagged release: \(name)")
+        }
+        return lines
+    }
+
+    // MARK: - Regional availability (1.7)
+
+    @ViewBuilder
+    private var providersContent: some View {
+        if let providers = verdict?.providers, providers.region == store.region {
+            switch providers.status {
+            case "found":
+                if !providers.flatrate.isEmpty {
+                    providerLine("Stream", providers.flatrate)
+                }
+                if !providers.ads.isEmpty {
+                    providerLine("Free with ads", providers.ads)
+                }
+                if !providers.rent.isEmpty {
+                    providerLine("Rent", providers.rent)
+                }
+                if !providers.buy.isEmpty {
+                    providerLine("Buy", providers.buy)
+                }
+                Text("Availability in \(ScoutRegion.name(for: providers.region)) from TMDB — it doesn't confirm audio description there. The audio description verdict above is from the US listings.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            case "none":
+                Text("No providers listed for \(ScoutRegion.name(for: store.region)).")
+                    .foregroundStyle(.secondary)
+            default:
+                Text("Couldn't check availability for \(ScoutRegion.name(for: store.region)).")
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            Text(isLoading ? "Checking…" : "Couldn't check availability for \(ScoutRegion.name(for: store.region)).")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func providerLine(_ label: String, _ names: [String]) -> some View {
+        let text = "\(label): \(names.joined(separator: ", "))"
+        return Text(text)
+            .accessibilityLabel(text)
     }
 
     /// Asks the bridge for season 0 once, so shows with
@@ -464,7 +570,7 @@ struct TitleDetailView: View {
         isLoading = true
         let hadVerdict = verdict != nil
         do {
-            let fresh = try await store.client.title(tmdbId: ref.tmdbId, type: ref.type)
+            let fresh = try await store.client.title(tmdbId: ref.tmdbId, type: ref.type, region: store.region)
             let changed = fresh != verdict
             verdict = fresh
             loadFailed = false

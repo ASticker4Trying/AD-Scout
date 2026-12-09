@@ -111,6 +111,36 @@ struct StremioInfo: Codable, Equatable {
     }
 }
 
+/// Regional availability from TMDB's watch/providers
+/// endpoint, for the region the user picked in Settings
+/// (1.7). Availability only: TMDB does not say whether the
+/// audio-described track is offered there — the ADP
+/// verdict stays the AD verdict.
+struct RegionProviders: Codable, Equatable {
+    var region: String = ""
+    var status: String = "unavailable" // found | none | unavailable
+    var flatrate: [String] = []
+    var ads: [String] = []
+    var rent: [String] = []
+    var buy: [String] = []
+
+    enum CodingKeys: String, CodingKey { case region, status, flatrate, ads, rent, buy }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        region = try c.decodeIfPresent(String.self, forKey: .region) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "unavailable"
+        flatrate = try c.decodeIfPresent([String].self, forKey: .flatrate) ?? []
+        ads = try c.decodeIfPresent([String].self, forKey: .ads) ?? []
+        rent = try c.decodeIfPresent([String].self, forKey: .rent) ?? []
+        buy = try c.decodeIfPresent([String].self, forKey: .buy) ?? []
+    }
+
+    var isEmpty: Bool { flatrate.isEmpty && ads.isEmpty && rent.isEmpty && buy.isEmpty }
+}
+
 /// The full answer for one title.
 struct TitleVerdict: Codable, Equatable {
     var tmdbId: Int
@@ -127,6 +157,10 @@ struct TitleVerdict: Codable, Equatable {
     var adp: ADPInfo = ADPInfo()
     var vault: VaultInfo = VaultInfo()
     var stremio: StremioInfo = StremioInfo()
+    /// Regional availability for the region asked about;
+    /// nil in verdicts cached before 1.7 and when the
+    /// bridge predates the providers lookup.
+    var providers: RegionProviders?
 
     /// Stub used for watchlist/watched actions when the
     /// bridge can't be reached and no verdict is cached.
@@ -139,11 +173,12 @@ struct TitleVerdict: Codable, Equatable {
         self.seasons = seasons
         self.overview = ""
         self.showStatus = nil
+        self.providers = nil
     }
 
     enum CodingKeys: String, CodingKey {
         case tmdbId, type, title, year, imdbId, seasons, overview, showStatus
-        case adp, vault, stremio
+        case adp, vault, stremio, providers
     }
 
     init(from decoder: Decoder) throws {
@@ -159,6 +194,7 @@ struct TitleVerdict: Codable, Equatable {
         adp = try c.decodeIfPresent(ADPInfo.self, forKey: .adp) ?? ADPInfo()
         vault = try c.decodeIfPresent(VaultInfo.self, forKey: .vault) ?? VaultInfo()
         stremio = try c.decodeIfPresent(StremioInfo.self, forKey: .stremio) ?? StremioInfo()
+        providers = try c.decodeIfPresent(RegionProviders.self, forKey: .providers)
     }
 
     var ref: TitleRef {
@@ -361,9 +397,17 @@ struct WatchedEntry: Codable, Identifiable, Equatable {
     var seasonProgress: [SeasonProgress] = []
     /// Shows: total seasons known when last fetched.
     var totalSeasons: Int?
+    /// Shows (1.7): the season count the new-season check
+    /// last confirmed, so a season is only news once.
+    /// Falls back to `totalSeasons` until the check runs.
+    var lastKnownSeasonCount: Int?
+    /// Shows (1.7): episode count of the latest season,
+    /// when a fetched episode list has provided it.
+    var lastKnownLatestEpisodeCount: Int?
 
     init(tmdbId: Int, type: String, title: String, year: Int?,
-         watchedDate: Date?, seasonProgress: [SeasonProgress], totalSeasons: Int?) {
+         watchedDate: Date?, seasonProgress: [SeasonProgress], totalSeasons: Int?,
+         lastKnownSeasonCount: Int? = nil, lastKnownLatestEpisodeCount: Int? = nil) {
         self.tmdbId = tmdbId
         self.type = type
         self.title = title
@@ -371,10 +415,13 @@ struct WatchedEntry: Codable, Identifiable, Equatable {
         self.watchedDate = watchedDate
         self.seasonProgress = seasonProgress
         self.totalSeasons = totalSeasons
+        self.lastKnownSeasonCount = lastKnownSeasonCount
+        self.lastKnownLatestEpisodeCount = lastKnownLatestEpisodeCount
     }
 
     enum CodingKeys: String, CodingKey {
         case tmdbId, type, title, year, watchedDate, seasonProgress, totalSeasons
+        case lastKnownSeasonCount, lastKnownLatestEpisodeCount
         /// 1.0/1.1 snapshots stored whole watched seasons
         /// under this key; decoded once and migrated.
         case seasonsWatched
@@ -388,6 +435,8 @@ struct WatchedEntry: Codable, Identifiable, Equatable {
         year = try c.decodeIfPresent(Int.self, forKey: .year)
         watchedDate = try c.decodeIfPresent(Date.self, forKey: .watchedDate)
         totalSeasons = try c.decodeIfPresent(Int.self, forKey: .totalSeasons)
+        lastKnownSeasonCount = try c.decodeIfPresent(Int.self, forKey: .lastKnownSeasonCount)
+        lastKnownLatestEpisodeCount = try c.decodeIfPresent(Int.self, forKey: .lastKnownLatestEpisodeCount)
         if let progress = try c.decodeIfPresent([SeasonProgress].self, forKey: .seasonProgress) {
             seasonProgress = progress
         } else if let legacy = try c.decodeIfPresent([Int].self, forKey: .seasonsWatched) {
@@ -412,6 +461,8 @@ struct WatchedEntry: Codable, Identifiable, Equatable {
         try c.encodeIfPresent(watchedDate, forKey: .watchedDate)
         try c.encode(seasonProgress, forKey: .seasonProgress)
         try c.encodeIfPresent(totalSeasons, forKey: .totalSeasons)
+        try c.encodeIfPresent(lastKnownSeasonCount, forKey: .lastKnownSeasonCount)
+        try c.encodeIfPresent(lastKnownLatestEpisodeCount, forKey: .lastKnownLatestEpisodeCount)
     }
 
     var id: String { "\(type)-\(tmdbId)" }
@@ -510,4 +561,112 @@ struct Hit: Codable, Identifiable, Equatable {
 
     var id: String { "\(type)-\(tmdbId)-\(reason)" }
     var ref: TitleRef { TitleRef(tmdbId: tmdbId, type: type, title: title, year: nil) }
+}
+
+// MARK: - Recently viewed (1.7)
+
+/// One entry in the offline verdict history: the last
+/// verdict fetched for a title, and when it was fetched.
+/// Capped at the most recent 20 in the store.
+struct RecentEntry: Codable, Identifiable, Equatable {
+    var tmdbId: Int
+    var type: String
+    var title: String
+    var year: Int?
+    var verdict: TitleVerdict
+    var lastChecked: Date
+
+    var id: String { "\(type)-\(tmdbId)" }
+    var ref: TitleRef {
+        TitleRef(tmdbId: tmdbId, type: type, title: title, year: year,
+                 overview: verdict.overview.isEmpty ? nil : verdict.overview)
+    }
+}
+
+// MARK: - Regions (1.7)
+
+/// A region the user can pick in Settings for the TMDB
+/// watch-providers lookup. The ADP verdict stays US-based
+/// regardless — this only changes the availability list.
+struct ScoutRegion: Identifiable, Hashable {
+    var code: String
+    var name: String
+
+    var id: String { code }
+
+    static let all: [ScoutRegion] = [
+        ScoutRegion(code: "US", name: "United States"),
+        ScoutRegion(code: "GB", name: "United Kingdom"),
+        ScoutRegion(code: "JP", name: "Japan"),
+        ScoutRegion(code: "DE", name: "Germany"),
+        ScoutRegion(code: "CA", name: "Canada"),
+        ScoutRegion(code: "AU", name: "Australia"),
+    ]
+
+    static func name(for code: String) -> String {
+        all.first { $0.code == code }?.name ?? code
+    }
+}
+
+// MARK: - My services (1.7)
+
+/// The streaming services the user can say they have, in
+/// Settings. Names match the names the Audio Description
+/// Project returns, with a tolerant matcher for its
+/// variants ("Max" for HBO Max, "Pluto" for Pluto TV…).
+enum ServiceCatalog {
+    static let all: [String] = [
+        "Netflix", "Prime Video", "Paramount+", "Disney+", "Hulu",
+        "HBO Max", "Apple TV+", "Apple TV Store", "Peacock",
+        "Pluto TV", "Tubi", "Crunchyroll", "AMC+", "Starz",
+        "Showtime", "Discovery+", "MGM+", "BritBox",
+        "The Roku Channel", "Xumo Play", "Fandango at Home",
+    ]
+
+    /// Services that are genuinely free with ads. Only
+    /// these are ever labelled "free" in the ranked
+    /// verdict — anything not listed here is never guessed
+    /// at, it just keeps its listed order.
+    static let freeWithAds: Set<String> = [
+        "Pluto TV", "Tubi", "The Roku Channel", "Xumo Play",
+    ]
+
+    /// Spelling variants ADP is known to use, mapped to
+    /// the canonical catalog name.
+    private static let aliases: [String: String] = [
+        "max": "HBO Max",
+        "hbo max": "HBO Max",
+        "pluto": "Pluto TV",
+        "pluto tv": "Pluto TV",
+        "amazon prime video": "Prime Video",
+        "prime video": "Prime Video",
+        "apple tv plus": "Apple TV+",
+        "apple tv+": "Apple TV+",
+        "paramount plus": "Paramount+",
+        "paramount+": "Paramount+",
+        "disney plus": "Disney+",
+        "disney+": "Disney+",
+        "roku channel": "The Roku Channel",
+        "the roku channel": "The Roku Channel",
+    ]
+
+    /// The canonical catalog name for a service name from
+    /// any source, or nil when it isn't in the catalog.
+    static func canonical(_ name: String) -> String? {
+        let key = name.trimmingCharacters(in: .whitespaces).lowercased()
+        if let alias = aliases[key] { return alias }
+        return all.first { $0.lowercased() == key }
+    }
+
+    static func isFree(_ service: String) -> Bool {
+        guard let canonical = canonical(service) else { return false }
+        return freeWithAds.contains(canonical)
+    }
+
+    /// Whether an ADP-listed service is one the user has,
+    /// comparing canonical names on both sides.
+    static func isOwned(_ service: String, myServices: [String]) -> Bool {
+        guard let target = canonical(service) else { return false }
+        return myServices.contains { canonical($0) == target }
+    }
 }
