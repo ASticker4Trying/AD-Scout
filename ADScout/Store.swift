@@ -603,7 +603,7 @@ final class ScoutStore: ObservableObject {
                     // bigger news than a new version of an
                     // old one, and is phrased that way (1.8).
                     let oldSeasons = old.vault.versions.compactMap { vaultSeason(of: $0.label) }
-                    let gainedSeasons = newLabels.compactMap { vaultSeason(of: $0.label) }
+                    let gainedSeasons = newLabels.compactMap { vaultSeason(of: $0) }
                     if let newest = gainedSeasons.max(),
                        let previous = oldSeasons.max(), newest > previous {
                         found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
