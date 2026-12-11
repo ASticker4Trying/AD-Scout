@@ -21,8 +21,8 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         CFBundleName: ADScout
-        CFBundleShortVersionString: "1.8"
-        CFBundleVersion: "9"
+        CFBundleShortVersionString: "1.9"
+        CFBundleVersion: "10"
         LSApplicationQueriesSchemes:
           - stremio
         ITSAppUsesNonExemptEncryption: false
@@ -39,8 +39,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kita.adscout
         PRODUCT_NAME: ADScout
-        MARKETING_VERSION: "1.8"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "1.9"
+        CURRENT_PROJECT_VERSION: "10"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1"

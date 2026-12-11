@@ -13,21 +13,13 @@ struct BridgeClient {
     var baseURLString: String
     var key: String
 
-    private func makeSession(requestTimeout: TimeInterval, resourceTimeout: TimeInterval) -> URLSession {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = requestTimeout
-        config.timeoutIntervalForResource = resourceTimeout
-        config.waitsForConnectivity = true
-        return URLSession(configuration: config)
-    }
-
-    private var session: URLSession { makeSession(requestTimeout: 30, resourceTimeout: 90) }
+    private var session: URLSession { BridgeSessions.shared.standard }
 
     /// The popular list's first-ever build server-side can
     /// take up to a minute, so this session waits longer
     /// before giving up. Later calls are cached bridge-side
     /// and come back fast.
-    private var slowSession: URLSession { makeSession(requestTimeout: 90, resourceTimeout: 120) }
+    private var slowSession: URLSession { BridgeSessions.shared.slow }
 
     private func makeRequest(path: String, queryItems: [URLQueryItem]) throws -> URLRequest {
         let trimmed = baseURLString.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
@@ -122,12 +114,41 @@ struct BridgeClient {
     /// with a short timeout so a dead address fails fast.
     func ping() async -> Bool {
         guard let request = try? makeRequest(path: "/health", queryItems: []) else { return false }
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 15
-        let pingSession = URLSession(configuration: config)
-        guard let (_, response) = try? await pingSession.data(for: request),
+        guard let (_, response) = try? await BridgeSessions.shared.ping.data(for: request),
               let http = response as? HTTPURLResponse else { return false }
         return http.statusCode == 200
+    }
+}
+
+/// The app's URLSessions, created once and shared (1.9).
+/// A URLSession is heavyweight — its own connection pool
+/// and queues — and it retains itself until invalidated,
+/// so building one per request, as BridgeClient used to,
+/// leaked a session on every call and never reused a
+/// connection to the bridge. The app loads no images, so
+/// the response cache only ever holds small bridge JSON;
+/// it is given an explicit bound anyway.
+private final class BridgeSessions {
+    static let shared = BridgeSessions()
+
+    let standard: URLSession
+    let slow: URLSession
+    let ping: URLSession
+
+    private init() {
+        func make(requestTimeout: TimeInterval, resourceTimeout: TimeInterval,
+                  waitsForConnectivity: Bool) -> URLSession {
+            let config = URLSessionConfiguration.default
+            config.timeoutIntervalForRequest = requestTimeout
+            config.timeoutIntervalForResource = resourceTimeout
+            config.waitsForConnectivity = waitsForConnectivity
+            config.urlCache = URLCache(memoryCapacity: 2 * 1024 * 1024,
+                                       diskCapacity: 16 * 1024 * 1024,
+                                       diskPath: "ADScoutBridgeCache")
+            return URLSession(configuration: config)
+        }
+        standard = make(requestTimeout: 30, resourceTimeout: 90, waitsForConnectivity: true)
+        slow = make(requestTimeout: 90, resourceTimeout: 120, waitsForConnectivity: true)
+        ping = make(requestTimeout: 10, resourceTimeout: 15, waitsForConnectivity: false)
     }
 }

@@ -71,6 +71,10 @@ struct SearchView: View {
             .navigationDestination(for: TitleRef.self) { ref in
                 TitleDetailView(ref: ref)
             }
+            .navigationDestination(for: SeasonRoute.self) { route in
+                SeasonDetailView(ref: route.ref, season: route.season)
+            }
+            .onAppear { restoreRowFocus() }
             .onChange(of: store.pendingSearch) { _, newValue in
                 guard let seeded = newValue, !seeded.isEmpty else { return }
                 store.pendingSearch = nil
@@ -78,6 +82,15 @@ struct SearchView: View {
                 runSearch()
             }
         }
+    }
+
+    /// When this screen comes back into view after a title
+    /// was opened from it, put focus back on that title's
+    /// row instead of the top of the list (1.9).
+    private func restoreRowFocus() {
+        guard let id = store.lastOpenedTitleID,
+              results.contains(where: { $0.id == id }) else { return }
+        focusedResult = id
     }
 
     private func detailLine(_ item: SearchResultItem) -> String {

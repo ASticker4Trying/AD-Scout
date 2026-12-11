@@ -88,6 +88,7 @@ struct NewlyDescribedView: View {
         }
         .navigationTitle("Newly described")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { restoreRowFocus() }
         .task { await load() }
         .onChange(of: segment) { _, newSegment in
             // Same convention as Popular (F5): say which
@@ -104,6 +105,16 @@ struct NewlyDescribedView: View {
                     : "No newly described shows right now.")
             }
         }
+    }
+
+    /// When he pops back from a title opened here, put
+    /// focus back on its row instead of the top of the
+    /// list (1.9).
+    private func restoreRowFocus() {
+        guard let id = store.lastOpenedTitleID,
+              let match = currentItems.first(where: { $0.ref(as: currentType).id == id })
+        else { return }
+        focusedItem = match.id
     }
 
     private func detailLine(_ item: PopularItem) -> String {

@@ -20,14 +20,17 @@ struct TitleDetailView: View {
     /// show has specials worth listing (1.6).
     @State private var specialsFound = false
 
-    /// Where VoiceOver focus lands after an action replaces
-    /// the control it was standing on (the watchlist and
-    /// watched buttons swap identity when tapped — F3), and
-    /// when a first-ever verdict arrives (F1).
+    /// Where VoiceOver focus lands: on the heading when
+    /// the page appears (1.9 — the heading is built from
+    /// the ref alone, so it is there to land on from the
+    /// first frame, whatever the fetch does), and after an
+    /// action replaces the control it was standing on (the
+    /// watchlist and watched buttons swap identity when
+    /// tapped — F3).
     private enum FocusTarget: Hashable {
+        case heading
         case watchlistAction
         case watchedAction
-        case verdict
     }
     @AccessibilityFocusState private var focus: FocusTarget?
 
@@ -79,6 +82,7 @@ struct TitleDetailView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(ref.title), \(headerLine).")
+                .accessibilityFocused($focus, equals: .heading)
                 if isLoading {
                     HStack {
                         ProgressView()
@@ -158,7 +162,6 @@ struct TitleDetailView: View {
             Section("Audio description") {
                 Text(adpText)
                     .accessibilityLabel(adpText)
-                    .accessibilityFocused($focus, equals: .verdict)
             }
 
             // Ranked routes (1.7): only when he has picked
@@ -233,14 +236,28 @@ struct TitleDetailView: View {
         }
         .navigationTitle(ref.title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(for: SeasonRoute.self) { route in
-            SeasonDetailView(ref: route.ref, season: route.season)
-        }
+        // No navigationDestination here (1.9): destinations
+        // are registered once, at each NavigationStack's
+        // root. Registering SeasonRoute again inside this
+        // view duplicated the Home and Watched stacks' root
+        // registrations — two destinations for one type in
+        // a stack is unsupported and made pushes erratic.
         .task {
             store.clearHits(tmdbId: ref.tmdbId, type: ref.type)
+            // Remember the opening for the lists: when he
+            // pops back, focus returns to this title's row
+            // (1.9).
+            store.lastOpenedTitleID = ref.id
             if let cached = store.cachedVerdict(tmdbId: ref.tmdbId, type: ref.type) {
                 verdict = cached
             }
+            // Land focus on the heading (1.9). It is built
+            // from the ref, so it exists from the first
+            // frame — the landing does not wait on the
+            // fetch, and the fetch no longer moves focus
+            // when it lands (reload announces the verdict
+            // instead).
+            focus = .heading
             await reload()
             if ref.type == "tv" {
                 await probeSpecials()
@@ -618,10 +635,14 @@ struct TitleDetailView: View {
             store.noteVerdict(fresh)
             if changed {
                 // The verdict arrived (or changed): say so,
-                // and on a first-ever load also land focus
-                // on the verdict line (F1).
+                // but leave focus where the appear landing
+                // put it. Moving focus to the verdict line
+                // when the fetch landed (the old F1 move)
+                // fought the push transition — the List was
+                // restructuring around the new sections at
+                // the same moment — and could strand
+                // VoiceOver focus back on the list screen.
                 Announce.post(adpText)
-                if !hadVerdict { focus = .verdict }
             }
         } catch {
             loadFailed = true

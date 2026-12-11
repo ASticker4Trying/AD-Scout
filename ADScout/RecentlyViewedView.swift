@@ -11,6 +11,9 @@ import SwiftUI
 struct RecentlyViewedView: View {
     @EnvironmentObject private var store: ScoutStore
     @State private var searchText = ""
+    /// Where focus lands when he pops back from a history
+    /// entry's title page (1.9).
+    @AccessibilityFocusState private var focusedEntry: String?
 
     /// The history rows on screen: the whole history, or
     /// just the titles matching the search field.
@@ -46,12 +49,25 @@ struct RecentlyViewedView: View {
                         }
                     }
                     .accessibilityLabel("\(entry.title). \(entry.verdict.summaryLine). Last checked \(checkedText(entry.lastChecked)).")
+                    .accessibilityFocused($focusedEntry, equals: entry.id)
                 }
             }
         }
         .navigationTitle("Recently viewed")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "Search your history")
+        .onAppear { restoreRowFocus() }
+    }
+
+    /// When this screen comes back into view after a title
+    /// was opened from it, put focus back on that title's
+    /// row instead of the top of the list (1.9). Only when
+    /// the row is actually on screen — a search filter may
+    /// be hiding it.
+    private func restoreRowFocus() {
+        guard let id = store.lastOpenedTitleID,
+              shown.contains(where: { $0.id == id }) else { return }
+        focusedEntry = id
     }
 
     private func checkedText(_ date: Date) -> String {

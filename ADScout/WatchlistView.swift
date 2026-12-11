@@ -36,6 +36,10 @@ struct WatchlistView: View {
             .navigationDestination(for: TitleRef.self) { ref in
                 TitleDetailView(ref: ref)
             }
+            .navigationDestination(for: SeasonRoute.self) { route in
+                SeasonDetailView(ref: route.ref, season: route.season)
+            }
+            .onAppear { restoreRowFocus() }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -58,6 +62,15 @@ struct WatchlistView: View {
                 }
             }
         }
+    }
+
+    /// When this screen comes back into view after a title
+    /// was opened from it, put focus back on that title's
+    /// row instead of the top of the list (1.9).
+    private func restoreRowFocus() {
+        guard let id = store.lastOpenedTitleID,
+              store.watchlist.contains(where: { $0.id == id }) else { return }
+        focusedEntry = id
     }
 
     /// Swipe delete, by captured id rather than by index

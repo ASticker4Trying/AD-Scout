@@ -58,6 +58,11 @@ final class ScoutStore: ObservableObject {
     /// In-memory only: a search typed on Home, handed to the
     /// Search tab, which runs it and clears this back to nil.
     @Published var pendingSearch: String?
+    /// In-memory only: the id of the title whose detail
+    /// page was opened most recently. Lists use it to put
+    /// VoiceOver focus back on that title's row when he
+    /// pops back (1.9).
+    var lastOpenedTitleID: String?
 
     static let defaultBridgeURL = ""
     static let defaultBridgeKey = ""
@@ -163,7 +168,33 @@ final class ScoutStore: ObservableObject {
         recentlyViewed = snap.recentlyViewed
     }
 
-    func save() {
+    // MARK: - Saving (coalesced, 1.9)
+
+    /// Mutations are frequent and small — an episode tick,
+    /// a hit clearing when a title page opens — while the
+    /// snapshot is the whole state and only grows: up to
+    /// 500 history verdicts (a show's verdict runs to
+    /// several KB with its Audio Vault version list), the
+    /// watchlist's own verdict copies, and every cached
+    /// episode list. Encoding and atomically rewriting the
+    /// whole file on the caller's thread for each small
+    /// change cost more than the change itself, so saves
+    /// are coalesced: save() captures the state and
+    /// schedules a single encode-and-write on a serial
+    /// background queue a moment later, and a burst of
+    /// saves lands as one write of the latest state.
+    /// flushPendingSave() writes immediately — the
+    /// background-check handler calls it before completing
+    /// its task, and the app calls it when the scene moves
+    /// to the background, so no write ever waits on the
+    /// timer when the process may be suspended or killed.
+    private let saveQueue = DispatchQueue(label: "com.kita.adscout.snapshot-save")
+    /// Guarded by saveQueue.
+    private var pendingSnapshot: Snapshot?
+    /// Guarded by saveQueue.
+    private var pendingSaveWork: DispatchWorkItem?
+
+    private func makeSnapshot() -> Snapshot {
         var snap = Snapshot()
         snap.watchlist = watchlist
         snap.watched = watched
@@ -180,6 +211,42 @@ final class ScoutStore: ObservableObject {
         snap.myServices = myServices
         snap.region = region
         snap.recentlyViewed = recentlyViewed
+        return snap
+    }
+
+    func save() {
+        let snap = makeSnapshot()
+        saveQueue.async { [weak self] in
+            guard let self else { return }
+            self.pendingSnapshot = snap
+            self.pendingSaveWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, let pending = self.pendingSnapshot else { return }
+                self.pendingSnapshot = nil
+                self.pendingSaveWork = nil
+                self.writeSnapshot(pending)
+            }
+            self.pendingSaveWork = work
+            self.saveQueue.asyncAfter(deadline: .now() + 0.75, execute: work)
+        }
+    }
+
+    /// Writes any pending save right now, capturing the
+    /// current state first. Call before the process may go
+    /// away: background-task completion, scene backgrounding.
+    func flushPendingSave() {
+        save()
+        saveQueue.sync {
+            pendingSaveWork?.cancel()
+            pendingSaveWork = nil
+            if let pending = pendingSnapshot {
+                pendingSnapshot = nil
+                writeSnapshot(pending)
+            }
+        }
+    }
+
+    private func writeSnapshot(_ snap: Snapshot) {
         if let data = try? JSONEncoder().encode(snap) {
             try? data.write(to: fileURL, options: .atomic)
         }

@@ -14,6 +14,9 @@ struct HomeView: View {
     /// so coming back from its title never moves the list.
     @State private var shownHits: [Hit] = []
     @State private var shownContinue: [ContinueItem] = []
+    /// Where focus lands in "New for you" when he pops
+    /// back from a hit's title page (1.9).
+    @AccessibilityFocusState private var focusedHit: String?
 
     var body: some View {
         NavigationStack {
@@ -90,6 +93,7 @@ struct HomeView: View {
                                 }
                             }
                             .accessibilityLabel("\(hit.title). \(hit.reason).")
+                            .accessibilityFocused($focusedHit, equals: hit.ref.id)
                             .titleRowQuickActions(ref: hit.ref, store: store)
                             .titleRowSwipeActions(ref: hit.ref, store: store)
                         }
@@ -135,8 +139,20 @@ struct HomeView: View {
             .navigationDestination(for: SeasonRoute.self) { route in
                 SeasonDetailView(ref: route.ref, season: route.season)
             }
-            .onAppear { refreshSnapshots() }
+            .onAppear {
+                refreshSnapshots()
+                restoreHitFocus()
+            }
         }
+    }
+
+    /// Puts focus back on the hit whose title he opened
+    /// last, when he pops back to Home (1.9). Runs after
+    /// the snapshot refresh so the row is on screen.
+    private func restoreHitFocus() {
+        guard let id = store.lastOpenedTitleID,
+              shownHits.contains(where: { $0.ref.id == id }) else { return }
+        focusedHit = id
     }
 
     private func submitSearch() {

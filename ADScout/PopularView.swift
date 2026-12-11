@@ -70,6 +70,7 @@ struct PopularView: View {
         }
         .navigationTitle("Popular with AD")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { restoreRowFocus() }
         .task { await load() }
         .onChange(of: segment) { _, newSegment in
             // The list under the user just changed: say
@@ -87,6 +88,16 @@ struct PopularView: View {
                     : "No popular shows with audio description right now.")
             }
         }
+    }
+
+    /// When he pops back from a title opened here, put
+    /// focus back on its row instead of the top of the
+    /// list (1.9).
+    private func restoreRowFocus() {
+        guard let id = store.lastOpenedTitleID,
+              let match = currentItems.first(where: { $0.ref(as: currentType).id == id })
+        else { return }
+        focusedItem = match.id
     }
 
     private func detailLine(_ item: PopularItem) -> String {

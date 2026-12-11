@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var store: ScoutStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selection = 0
 
     var body: some View {
@@ -51,6 +52,14 @@ struct ContentView: View {
             let fresh = await store.checkWatchlist()
             if !fresh.isEmpty {
                 Announce.post("\(fresh.count) new \(fresh.count == 1 ? "hit" : "hits"). See New for you on Home.")
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Saves are coalesced on a timer (1.9); land
+            // any pending write before the process can be
+            // suspended.
+            if phase == .background {
+                store.flushPendingSave()
             }
         }
     }

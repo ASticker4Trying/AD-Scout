@@ -63,7 +63,17 @@ struct WatchedView: View {
             .navigationDestination(for: SeasonRoute.self) { route in
                 SeasonDetailView(ref: route.ref, season: route.season)
             }
+            .onAppear { restoreRowFocus() }
         }
+    }
+
+    /// When this screen comes back into view after a title
+    /// was opened from it, put focus back on that title's
+    /// row instead of the top of the list (1.9).
+    private func restoreRowFocus() {
+        guard let id = store.lastOpenedTitleID,
+              store.watched.contains(where: { $0.id == id }) else { return }
+        focusedEntry = id
     }
 
     /// A show row. When the show has a next unwatched

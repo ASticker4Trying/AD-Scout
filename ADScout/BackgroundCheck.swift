@@ -69,6 +69,10 @@ enum BackgroundCheck {
                 store.backgroundBaselineDone = true
                 store.save()
             }
+            // Saves are coalesced on a timer (1.9); the
+            // background task ends here, so land the write
+            // synchronously before completing.
+            store.flushPendingSave()
             if completion.claim() { task.setTaskCompleted(success: true) }
         }
         task.expirationHandler = {
