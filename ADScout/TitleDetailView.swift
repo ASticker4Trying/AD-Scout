@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Push route from a title's season row to that season's
 /// episode list.
@@ -173,6 +174,23 @@ struct TitleDetailView: View {
                 }
             }
 
+            // Watch in Stremio (1.8): the verdict's natural
+            // next step — hand this title to Stremio by its
+            // IMDb id. Shown whenever the verdict carries
+            // one, whether or not his services ranked a
+            // best way above.
+            if let imdbId = verdict?.imdbId, !imdbId.isEmpty {
+                Section {
+                    Button {
+                        openInStremio(imdbId: imdbId)
+                    } label: {
+                        Label("Watch in Stremio", systemImage: "play.circle")
+                    }
+                    .accessibilityLabel("Watch \(ref.title) in Stremio")
+                    .accessibilityHint("Opens \(ref.title) in the Stremio app, or in Stremio on the web if the app isn't installed")
+                }
+            }
+
             vaultSections
 
             Section("Your Stremio") {
@@ -272,6 +290,29 @@ struct TitleDetailView: View {
             lines.append("Your Stremio has an AD-tagged release: \(name)")
         }
         return lines
+    }
+
+    // MARK: - Watch in Stremio (1.8)
+
+    /// Stremio calls shows "series"; the bridge and TMDB
+    /// call them "tv".
+    private var stremioType: String {
+        ref.type == "tv" ? "series" : "movie"
+    }
+
+    /// Opens this title in the Stremio app when it is
+    /// installed, and in web Stremio when it isn't. The
+    /// stremio scheme is declared under
+    /// LSApplicationQueriesSchemes in the app info, which
+    /// is what lets canOpenURL answer honestly.
+    private func openInStremio(imdbId: String) {
+        let path = "detail/\(stremioType)/\(imdbId)"
+        if let appURL = URL(string: "stremio:///\(path)"),
+           UIApplication.shared.canOpenURL(appURL) {
+            UIApplication.shared.open(appURL)
+        } else if let webURL = URL(string: "https://web.stremio.com/#/\(path)") {
+            UIApplication.shared.open(webURL)
+        }
     }
 
     // MARK: - Regional availability (1.7)

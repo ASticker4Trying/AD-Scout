@@ -1,14 +1,25 @@
 import SwiftUI
 
-/// The offline verdict history (1.7): the last 20 titles
-/// whose verdicts were fetched, newest first, each with
-/// its verdict summary and when it was last checked.
-/// Opening one goes to the normal title page, which shows
-/// the cached verdict first — with the "last known
-/// answers" honesty line when the bridge can't be
-/// reached — and refreshes it when it can.
+/// The offline verdict history (1.7; full history 1.8):
+/// every title whose verdict was fetched, newest first,
+/// each with its verdict summary and when it was last
+/// checked, searchable by title. Opening one goes to the
+/// normal title page, which shows the cached verdict
+/// first — with the "last known answers" honesty line
+/// when the bridge can't be reached — and refreshes it
+/// when it can.
 struct RecentlyViewedView: View {
     @EnvironmentObject private var store: ScoutStore
+    @State private var searchText = ""
+
+    /// The history rows on screen: the whole history, or
+    /// just the titles matching the search field.
+    private var shown: [RecentEntry] {
+        guard !searchText.isEmpty else { return store.recentlyViewed }
+        return store.recentlyViewed.filter {
+            $0.title.localizedCaseInsensitiveContains(searchText)
+        }
+    }
 
     var body: some View {
         List {
@@ -16,8 +27,12 @@ struct RecentlyViewedView: View {
                 Text("Nothing here yet. Titles you check will be kept here with their verdicts, so you can re-open them even when your PC is off.")
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("No recently viewed titles yet. Titles you check will appear here.")
+            } else if shown.isEmpty {
+                Text("No titles in your history match \u{201C}\(searchText)\u{201D}.")
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("No titles in your history match \(searchText).")
             } else {
-                ForEach(store.recentlyViewed) { entry in
+                ForEach(shown) { entry in
                     NavigationLink(value: entry.ref) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.title)
@@ -36,6 +51,7 @@ struct RecentlyViewedView: View {
         }
         .navigationTitle("Recently viewed")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: "Search your history")
     }
 
     private func checkedText(_ date: Date) -> String {

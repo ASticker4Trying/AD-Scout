@@ -47,8 +47,9 @@ final class ScoutStore: ObservableObject {
     /// 1.7: the region for the TMDB watch-providers
     /// lookup, a two-letter country code.
     @Published var region: String = "US"
-    /// 1.7: the offline verdict history — the last 20
-    /// titles whose verdicts were fetched, newest first.
+    /// The offline verdict history (1.7; full history
+    /// in 1.8): every verdict fetched, newest first, one
+    /// entry per title, capped at 500.
     @Published var recentlyViewed: [RecentEntry] = []
 
     @Published var isChecking: Bool = false
@@ -269,9 +270,10 @@ final class ScoutStore: ObservableObject {
         save()
     }
 
-    /// Adds a fetched verdict to the offline history
-    /// (1.7): newest first, one entry per title, capped
-    /// at 20.
+    /// Adds a fetched verdict to the offline history:
+    /// newest first, one entry per title. 1.7 kept the
+    /// last 20; 1.8 keeps the full history, capped at
+    /// 500 so the snapshot file stays a sane size.
     private func recordRecent(_ verdict: TitleVerdict) {
         recentlyViewed.removeAll { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }
         recentlyViewed.insert(RecentEntry(
@@ -279,8 +281,8 @@ final class ScoutStore: ObservableObject {
             title: verdict.title, year: verdict.year,
             verdict: verdict, lastChecked: Date()
         ), at: 0)
-        if recentlyViewed.count > 20 {
-            recentlyViewed = Array(recentlyViewed.prefix(20))
+        if recentlyViewed.count > 500 {
+            recentlyViewed = Array(recentlyViewed.prefix(500))
         }
     }
 
@@ -575,20 +577,42 @@ final class ScoutStore: ObservableObject {
 
     /// Diffs a fresh verdict against the stored one.
     /// A hit is: Audio Vault gained the title (or a new
-    /// version of it), or the AD listings gained a service.
+    /// version of it, or a whole new season on it), the
+    /// AD listings gained the title or a service, an
+    /// AD-tagged release appeared in his Stremio (1.8),
+    /// or a watchlist show gained a season while it has
+    /// audio description (1.8). These hits are what the
+    /// background check turns into its local notification
+    /// — the personal AD alerts.
     static func newHits(old: TitleVerdict?, new: TitleVerdict) -> [Hit] {
         guard let old = old else { return [] } // first look: silent baseline
         var found: [Hit] = []
         let now = Date()
+        /// Set when a new-season hit already tells this
+        /// pass's season news, so it isn't told twice.
+        var seasonNewsTold = false
         if new.vault.status == "found" {
             if old.vault.status != "found" {
                 found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
                                  reason: "Now on Audio Vault", date: now))
             } else {
                 let oldLabels = Set(old.vault.versions.map { $0.label })
-                if new.vault.versions.contains(where: { !oldLabels.contains($0.label) }) {
-                    found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
-                                     reason: "New version on Audio Vault", date: now))
+                let newLabels = new.vault.versions.map { $0.label }.filter { !oldLabels.contains($0) }
+                if !newLabels.isEmpty {
+                    // A whole new season on the Vault is
+                    // bigger news than a new version of an
+                    // old one, and is phrased that way (1.8).
+                    let oldSeasons = old.vault.versions.compactMap { vaultSeason(of: $0.label) }
+                    let gainedSeasons = newLabels.compactMap { vaultSeason(of: $0.label) }
+                    if let newest = gainedSeasons.max(),
+                       let previous = oldSeasons.max(), newest > previous {
+                        found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
+                                         reason: "Season \(newest) now on Audio Vault", date: now))
+                        seasonNewsTold = true
+                    } else {
+                        found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
+                                         reason: "New version on Audio Vault", date: now))
+                    }
                 }
             }
         }
@@ -599,9 +623,34 @@ final class ScoutStore: ObservableObject {
                 found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
                                  reason: "Audio description added on \(gained.joined(separator: ", "))",
                                  date: now))
+            } else if old.adp.status != "found" {
+                // The listings gained the title but name
+                // no service (rare): still AD news (1.8).
+                found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
+                                 reason: "Audio description now available", date: now))
             }
         }
+        if old.stremio.foundName == nil, new.stremio.foundName != nil {
+            found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
+                             reason: "AD-tagged release now in your Stremio", date: now))
+        }
+        if !seasonNewsTold, new.type == "tv",
+           let oldCount = old.seasons, let newCount = new.seasons, newCount > oldCount,
+           new.adp.status == "found" || new.vault.status == "found" {
+            found.append(Hit(tmdbId: new.tmdbId, type: new.type, title: new.title,
+                             reason: "Season \(newCount) of \(new.title) now exists — the show has audio description",
+                             date: now))
+        }
         return found
+    }
+
+    /// "Season 4 (2021) US" → 4; anything else → nil.
+    /// The same label shape the title page groups Vault
+    /// versions by.
+    private static func vaultSeason(of label: String) -> Int? {
+        guard label.hasPrefix("Season ") else { return nil }
+        let digits = label.dropFirst("Season ".count).prefix { $0.isNumber }
+        return Int(digits)
     }
 
     /// Re-fetches every watchlist title, stores the fresh

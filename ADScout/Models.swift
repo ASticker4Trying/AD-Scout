@@ -563,11 +563,11 @@ struct Hit: Codable, Identifiable, Equatable {
     var ref: TitleRef { TitleRef(tmdbId: tmdbId, type: type, title: title, year: nil) }
 }
 
-// MARK: - Recently viewed (1.7)
+// MARK: - Recently viewed (1.7; full history 1.8)
 
 /// One entry in the offline verdict history: the last
 /// verdict fetched for a title, and when it was fetched.
-/// Capped at the most recent 20 in the store.
+/// Capped at the most recent 500 in the store.
 struct RecentEntry: Codable, Identifiable, Equatable {
     var tmdbId: Int
     var type: String
