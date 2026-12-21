@@ -95,8 +95,8 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("AD Scout 2.2.1 (build 15)")
-                        .accessibilityLabel("AD Scout version 2.2.1, build 15")
+                    Text("AD Scout 2.2.2 (build 16)")
+                        .accessibilityLabel("AD Scout version 2.2.2, build 16")
                 } header: {
                     Text("About")
                 }
