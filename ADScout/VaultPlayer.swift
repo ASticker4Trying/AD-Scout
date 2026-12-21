@@ -191,9 +191,30 @@ final class VaultPlayer: ObservableObject {
     }
 
     func playNext() {
-        guard hasNext else { return }
+        guard hasNext else {
+            AppLog.post("next ignored: at end of queue", store: store)
+            return
+        }
         savePosition()
         index += 1
+        AppLog.post("next: episode \(index + 1) of \(queue.count)", store: store)
+        startCurrent()
+    }
+
+    /// Previous episode — or restart this one when
+    /// more than a few seconds in, the way every
+    /// podcast player treats the back button (2.2.2).
+    func playPrevious() {
+        if position > 5 {
+            seek(to: 0)
+            return
+        }
+        guard index > 0 else {
+            seek(to: 0)
+            return
+        }
+        savePosition()
+        index -= 1
         startCurrent()
     }
 
@@ -242,28 +263,55 @@ final class VaultPlayer: ObservableObject {
         guard !remoteCommandsInstalled else { return }
         remoteCommandsInstalled = true
         let center = MPRemoteCommandCenter.shared()
+        center.playCommand.isEnabled = true
         center.playCommand.addTarget { [weak self] _ in
+            AppLog.post("remote play", store: self?.store)
             Task { @MainActor in if self?.isPlaying == false { self?.toggle() } }
             return .success
         }
+        center.pauseCommand.isEnabled = true
         center.pauseCommand.addTarget { [weak self] _ in
+            AppLog.post("remote pause", store: self?.store)
             Task { @MainActor in if self?.isPlaying == true { self?.toggle() } }
             return .success
         }
+        center.togglePlayPauseCommand.isEnabled = true
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            AppLog.post("remote toggle", store: self?.store)
             Task { @MainActor in self?.toggle() }
             return .success
         }
+        // Next/previous track (2.2.2): the AirPods
+        // double-squeeze arrives as nextTrackCommand —
+        // 2.2 never registered these at all, which is
+        // why squeezing did nothing.
+        center.nextTrackCommand.isEnabled = true
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            AppLog.post("remote next", store: self?.store)
+            Task { @MainActor in self?.playNext() }
+            return .success
+        }
+        center.previousTrackCommand.isEnabled = true
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            AppLog.post("remote previous", store: self?.store)
+            Task { @MainActor in self?.playPrevious() }
+            return .success
+        }
+        center.skipForwardCommand.isEnabled = true
         center.skipForwardCommand.preferredIntervals = [30]
         center.skipForwardCommand.addTarget { [weak self] _ in
+            AppLog.post("remote skip forward", store: self?.store)
             Task { @MainActor in self?.skip(by: 30) }
             return .success
         }
+        center.skipBackwardCommand.isEnabled = true
         center.skipBackwardCommand.preferredIntervals = [30]
         center.skipBackwardCommand.addTarget { [weak self] _ in
+            AppLog.post("remote skip back", store: self?.store)
             Task { @MainActor in self?.skip(by: -30) }
             return .success
         }
+        center.changePlaybackPositionCommand.isEnabled = true
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             Task { @MainActor in self?.seek(to: e.positionTime) }
