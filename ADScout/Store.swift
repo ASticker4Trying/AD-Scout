@@ -651,8 +651,8 @@ final class ScoutStore: ObservableObject {
     /// episode by hand.
     func setVaultEpisodeWatched(tmdbId: Int, type: String, title: String,
                                 season: Int, episode: Int, episodeCount: Int?,
-                                watched: Bool) {
-        if watched {
+                                watched newValue: Bool) {
+        if newValue {
             // Build the stub verdict from the existing
             // entry when there is one: upsertShowEntry
             // overwrites title/year from the verdict, and
