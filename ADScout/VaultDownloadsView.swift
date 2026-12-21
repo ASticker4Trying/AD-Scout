@@ -3,6 +3,27 @@ import SwiftUI
 /// Builds player queues from downloaded vault items, local
 /// or PC — shared by the Downloads screen and title pages.
 enum VaultQueueBuilder {
+    /// Episode number for watched sync (2.3): parsed
+    /// from the vault's "S04E01"-style name when present,
+    /// else the episode's place in the list.
+    static func episodeNumber(name: String, fallback: Int) -> Int {
+        let pattern = #"(?i)S\d{1,2}E(\d{1,3})"#
+        if let range = name.range(of: pattern, options: .regularExpression),
+           let value = Int(name[range].split(separator: "E").last ?? "") {
+            return value
+        }
+        // The regex above matched on the whole SxxEyy token;
+        // extract the digits after E directly to be safe.
+        if let regex = try? NSRegularExpression(pattern: pattern),
+           let match = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+           match.numberOfRanges > 1,
+           let r = Range(match.range(at: 1), in: name),
+           let value = Int(name[r]) {
+            return value
+        }
+        return fallback
+    }
+
     static func itemTitle(title: String, season: Int?, label: String) -> String {
         var text = title
         if let season { text += " — Season \(season)" }
@@ -12,12 +33,18 @@ enum VaultQueueBuilder {
 
     static func localQueue(store: ScoutStore, item: VaultLocalItem) -> [VaultPlayable] {
         let show = itemTitle(title: item.title, season: item.season, label: item.label)
-        return item.episodes.map { ep in
+        return item.episodes.enumerated().map { ix, ep in
             VaultPlayable(
                 positionKey: "local:\(item.id):\(ep.file)",
                 showTitle: show,
                 episodeName: ep.name,
-                url: store.vaultLocalFileURL(item: item, episode: ep)
+                url: store.vaultLocalFileURL(item: item, episode: ep),
+                tmdbId: item.tmdbId ?? 0,
+                rawTitle: item.title,
+                mediaType: item.type,
+                season: item.season,
+                episodeNumber: episodeNumber(name: ep.name, fallback: ix + 1),
+                seasonEpisodeCount: item.episodes.count
             )
         }
     }
@@ -25,14 +52,20 @@ enum VaultQueueBuilder {
     static func pcQueue(store: ScoutStore, item: VaultLibraryItem) -> [VaultPlayable] {
         let show = itemTitle(title: item.title, season: item.season, label: item.label)
         let client = store.client
-        return item.episodes.compactMap { ep in
+        return item.episodes.enumerated().compactMap { ix, ep in
             guard let url = client.vaultStreamURL(item: item.id, ep: ep.id) else { return nil }
             return VaultPlayable(
                 positionKey: "pc:\(item.id):\(ep.id)",
                 showTitle: show,
                 episodeName: ep.name,
                 url: url,
-                headers: client.streamHeaders
+                headers: client.streamHeaders,
+                tmdbId: item.tmdbId ?? 0,
+                rawTitle: item.title,
+                mediaType: item.type,
+                season: item.season,
+                episodeNumber: episodeNumber(name: ep.name, fallback: ix + 1),
+                seasonEpisodeCount: item.episodes.count
             )
         }
     }
@@ -69,9 +102,14 @@ struct VaultDownloadsView: View {
                 ForEach(store.vaultLocal) { item in
                     itemHeader(item.title, season: item.season, label: item.label)
                     ForEach(Array(item.episodes.enumerated()), id: \.element.id) { ix, ep in
+                        let state = watchedState(item: (item.title, item.type, item.season, item.tmdbId),
+                                                 episodeName: ep.name, fallback: ix + 1,
+                                                 episodeCount: item.episodes.count)
                         episodeButton(
                             name: ep.name,
-                            progressKey: "local:\(item.id):\(ep.file)"
+                            progressKey: "local:\(item.id):\(ep.file)",
+                            watched: state.watched,
+                            onToggleWatched: state.toggle
                         ) {
                             player.play(queue: VaultQueueBuilder.localQueue(store: store, item: item),
                                         startingAt: ix)
@@ -100,9 +138,14 @@ struct VaultDownloadsView: View {
                 ForEach(pcItems) { item in
                     itemHeader(item.title, season: item.season, label: item.label)
                     ForEach(Array(item.episodes.enumerated()), id: \.element.id) { ix, ep in
+                        let state = watchedState(item: (item.title, item.type, item.season, item.tmdbId),
+                                                 episodeName: ep.name, fallback: ix + 1,
+                                                 episodeCount: item.episodes.count)
                         episodeButton(
                             name: ep.name,
-                            progressKey: "pc:\(item.id):\(ep.id)"
+                            progressKey: "pc:\(item.id):\(ep.id)",
+                            watched: state.watched,
+                            onToggleWatched: state.toggle
                         ) {
                             player.play(queue: VaultQueueBuilder.pcQueue(store: store, item: item),
                                         startingAt: ix)
@@ -198,21 +241,62 @@ struct VaultDownloadsView: View {
     }
 
     private func episodeButton(name: String, progressKey: String,
+                               watched: Bool,
+                               onToggleWatched: (() -> Void)? = nil,
                                action: @escaping () -> Void) -> some View {
         let progress = store.vaultProgressText(forKey: progressKey)
-        return Button {
-            action()
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Play \(name)")
-                if !progress.isEmpty {
-                    Text(progress)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 2) {
+            Button {
+                action()
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Play \(name)")
+                    if !progress.isEmpty {
+                        Text(progress)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if watched {
+                        Text("Watched")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
+            .accessibilityLabel("Play \(name)." + (progress.isEmpty ? "" : " \(progress).") + (watched ? " Watched." : ""))
+            if let onToggleWatched {
+                Button(watched ? "Mark as not watched" : "Mark as watched") {
+                    onToggleWatched()
+                }
+                .font(.footnote)
+            }
         }
-        .accessibilityLabel(progress.isEmpty ? "Play \(name)" : "Play \(name). \(progress).")
+    }
+
+    /// The watched state + toggle for one vault episode,
+    /// shared by the phone and PC lists (2.3). A nil
+    /// toggle means the item has no TMDB id to sync
+    /// against.
+    private func watchedState(item: (title: String, type: String, season: Int?, tmdbId: Int?),
+                              episodeName: String, fallback: Int, episodeCount: Int)
+        -> (watched: Bool, toggle: (() -> Void)?) {
+        guard let tmdbId = item.tmdbId, tmdbId > 0 else { return (false, nil) }
+        if item.type == "movie" {
+            let isWatched = store.isVaultMovieWatched(tmdbId: tmdbId, type: item.type)
+            return (isWatched, {
+                _ = store.toggleWatchedMovie(TitleVerdict(tmdbId: tmdbId, type: item.type,
+                                                          title: item.title, year: nil, seasons: nil))
+            })
+        }
+        guard let season = item.season else { return (false, nil) }
+        let episode = VaultQueueBuilder.episodeNumber(name: episodeName, fallback: fallback)
+        let isWatched = store.isVaultEpisodeWatched(tmdbId: tmdbId, type: item.type,
+                                                    season: season, episode: episode)
+        return (isWatched, {
+            store.setVaultEpisodeWatched(tmdbId: tmdbId, type: item.type, title: item.title,
+                                         season: season, episode: episode,
+                                         episodeCount: episodeCount, watched: !isWatched)
+        })
     }
 
     private func jobText(_ job: VaultJob) -> String {

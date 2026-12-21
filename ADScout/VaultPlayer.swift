@@ -12,6 +12,19 @@ struct VaultPlayable: Identifiable {
     var episodeName: String
     var url: URL
     var headers: [String: String] = [:]
+    /// Watched-sync metadata (2.3): which TMDB title /
+    /// season / episode this playable is, so finishing it
+    /// can tick the shared watched state. tmdbId 0 = the
+    /// vault item carried none; sync is skipped then.
+    var tmdbId: Int = 0
+    /// The item's plain title (no season/label suffix) —
+    /// showTitle is display text and must never land in
+    /// a watched entry's title field.
+    var rawTitle: String = ""
+    var mediaType: String = "movie"
+    var season: Int?
+    var episodeNumber: Int = 1
+    var seasonEpisodeCount: Int = 1
     var id: String { positionKey }
 }
 
@@ -148,10 +161,30 @@ final class VaultPlayer: ObservableObject {
         AppLog.post("play \(playable.positionKey) from \(playable.url.isFileURL ? "file" : "stream")", store: store)
     }
 
+    /// Ticks the shared watched state for the episode
+    /// on screen (2.3): the same season progress the
+    /// checklist edits, so player and watchlist never
+    /// disagree.
+    private func markCurrentWatched() {
+        guard let playable = current, playable.tmdbId > 0, let store else { return }
+        if playable.mediaType == "movie" {
+            store.setVaultMovieWatched(tmdbId: playable.tmdbId, type: playable.mediaType,
+                                       title: playable.rawTitle)
+        } else if let season = playable.season {
+            store.setVaultEpisodeWatched(tmdbId: playable.tmdbId, type: playable.mediaType,
+                                         title: playable.rawTitle, season: season,
+                                         episode: playable.episodeNumber,
+                                         episodeCount: playable.seasonEpisodeCount,
+                                         watched: true)
+        }
+        AppLog.post("watched marked: \(playable.positionKey)", store: store)
+    }
+
     private func itemEnded() {
         if let key = current?.positionKey, duration > 0 {
             store?.setVaultPosition(duration, forKey: key)
         }
+        markCurrentWatched()
         if hasNext {
             index += 1
             startCurrent()
@@ -195,6 +228,7 @@ final class VaultPlayer: ObservableObject {
             AppLog.post("next ignored: at end of queue", store: store)
             return
         }
+        markCurrentWatched()
         savePosition()
         index += 1
         AppLog.post("next: episode \(index + 1) of \(queue.count)", store: store)

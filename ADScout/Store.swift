@@ -640,6 +640,76 @@ final class ScoutStore: ObservableObject {
         save()
     }
 
+    // MARK: - Vault watched sync (2.3)
+
+    /// The one watched state, written from the player:
+    /// finishing an episode (or skipping to the next)
+    /// ticks it here, in the same season progress the
+    /// checklist reads — so the season page, the Watched
+    /// tab, and the Library all agree. Marking takes the
+    /// title off the watchlist, exactly like ticking the
+    /// episode by hand.
+    func setVaultEpisodeWatched(tmdbId: Int, type: String, title: String,
+                                season: Int, episode: Int, episodeCount: Int?,
+                                watched: Bool) {
+        if watched {
+            // Build the stub verdict from the existing
+            // entry when there is one: upsertShowEntry
+            // overwrites title/year from the verdict, and
+            // the vault doesn't know the year.
+            let existing = watchedEntry(tmdbId: tmdbId, type: type)
+            let verdict = TitleVerdict(
+                tmdbId: tmdbId, type: type,
+                title: existing?.title ?? title,
+                year: existing?.year, seasons: nil)
+            let index = upsertShowEntry(verdict)
+            updateProgress(entryIndex: index, season: season) { progress in
+                if let count = episodeCount { progress.episodeCount = count }
+                progress.watchedEpisodes.insert(episode)
+            }
+            removeFromWatchlist(tmdbId: tmdbId, type: type)
+        } else {
+            guard let index = watched.firstIndex(where: { $0.tmdbId == tmdbId && $0.type == type }) else { return }
+            updateProgress(entryIndex: index, season: season) { progress in
+                if progress.markedComplete {
+                    // Expand the whole-season mark into
+                    // individual episodes first, the same
+                    // way toggleEpisode does.
+                    let known = progress.episodeCount
+                        ?? cachedSeason(tmdbId: tmdbId, season: season)?.episodes.count
+                    if let known = known, known > 0 {
+                        progress.watchedEpisodes = Set(1...known)
+                    } else if let cached = cachedSeason(tmdbId: tmdbId, season: season) {
+                        progress.watchedEpisodes = Set(cached.episodes.map { $0.episode })
+                    }
+                    progress.markedComplete = false
+                }
+                progress.watchedEpisodes.remove(episode)
+            }
+            cleanupShowEntry(tmdbId: tmdbId, type: type)
+        }
+        save()
+    }
+
+    /// Reads the same shared state for the Library and
+    /// title-page rows.
+    func isVaultEpisodeWatched(tmdbId: Int, type: String, season: Int, episode: Int) -> Bool {
+        guard let entry = watchedEntry(tmdbId: tmdbId, type: type),
+              let progress = entry.seasonProgress.first(where: { $0.season == season }) else { return false }
+        return progress.isWatched || progress.watchedEpisodes.contains(episode)
+    }
+
+    /// A finished vault movie marks the title watched
+    /// (the Watched tab's movie path).
+    func setVaultMovieWatched(tmdbId: Int, type: String, title: String) {
+        guard watchedEntry(tmdbId: tmdbId, type: type) == nil else { return }
+        _ = toggleWatchedMovie(TitleVerdict(tmdbId: tmdbId, type: type, title: title, year: nil, seasons: nil))
+    }
+
+    func isVaultMovieWatched(tmdbId: Int, type: String) -> Bool {
+        watchedEntry(tmdbId: tmdbId, type: type) != nil
+    }
+
     /// Wipes one season's progress entirely.
     func clearSeason(_ verdict: TitleVerdict, season: Int) {
         guard let index = watched.firstIndex(where: { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }) else { return }

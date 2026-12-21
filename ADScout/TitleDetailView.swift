@@ -494,12 +494,13 @@ struct TitleDetailView: View {
             Section("Downloaded — on this iPhone") {
                 ForEach(local) { item in
                     ForEach(Array(item.episodes.enumerated()), id: \.element.id) { ix, ep in
+                        let watched = downloadedWatched(item.type, item.season, item.tmdbId, ep.name, ix, item.episodes.count)
                         Button("Play \(ep.name)") {
                             player.play(queue: VaultQueueBuilder.localQueue(store: store, item: item),
                                         startingAt: ix)
                             player.showPlayer = true
                         }
-                        .accessibilityLabel("Play \(ep.name). \(store.vaultProgressText(forKey: "local:\(item.id):\(ep.file)"))")
+                        .accessibilityLabel("Play \(ep.name). \(store.vaultProgressText(forKey: "local:\(item.id):\(ep.file)"))" + (watched ? " Watched." : ""))
                     }
                 }
             }
@@ -508,16 +509,31 @@ struct TitleDetailView: View {
             Section("Downloaded — on my PC") {
                 ForEach(pcVaultItems) { item in
                     ForEach(Array(item.episodes.enumerated()), id: \.element.id) { ix, ep in
+                        let watched = downloadedWatched(item.type, item.season, item.tmdbId, ep.name, ix, item.episodes.count)
                         Button("Play \(ep.name)") {
                             player.play(queue: VaultQueueBuilder.pcQueue(store: store, item: item),
                                         startingAt: ix)
                             player.showPlayer = true
                         }
-                        .accessibilityLabel("Play \(ep.name), streamed from your PC. \(store.vaultProgressText(forKey: "pc:\(item.id):\(ep.id)"))")
+                        .accessibilityLabel("Play \(ep.name), streamed from your PC. \(store.vaultProgressText(forKey: "pc:\(item.id):\(ep.id)"))" + (watched ? " Watched." : ""))
                     }
                 }
             }
         }
+    }
+
+    /// Shared watched state for a downloaded episode on
+    /// this page (2.3) — the same store the checklist
+    /// edits, so a tick here or there never disagrees.
+    private func downloadedWatched(_ type: String, _ season: Int?, _ tmdbId: Int?,
+                                   _ episodeName: String, _ index: Int, _ count: Int) -> Bool {
+        guard let tmdbId, tmdbId > 0 else { return false }
+        if type == "movie" {
+            return store.isVaultMovieWatched(tmdbId: tmdbId, type: type)
+        }
+        guard let season else { return false }
+        let episode = VaultQueueBuilder.episodeNumber(name: episodeName, fallback: index + 1)
+        return store.isVaultEpisodeWatched(tmdbId: tmdbId, type: type, season: season, episode: episode)
     }
 
     /// Splits the bridge's version list into seasons,
