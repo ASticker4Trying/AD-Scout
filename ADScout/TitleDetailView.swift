@@ -22,7 +22,6 @@ struct TitleDetailView: View {
     @State private var specialsFound = false
     /// This title's vault items already on the PC (2.2).
     @State private var pcVaultItems: [VaultLibraryItem] = []
-    @State private var showPlayer = false
 
     /// Where VoiceOver focus lands: on the heading when
     /// the page appears (1.9 — the heading is built from
@@ -297,9 +296,7 @@ struct TitleDetailView: View {
         .onChange(of: store.region) { _, _ in
             Task { _ = await reload() }
         }
-        .navigationDestination(isPresented: $showPlayer) {
-            VaultNowPlayingView()
-        }
+
     }
 
     // MARK: - Best way to watch (1.7)
@@ -500,7 +497,7 @@ struct TitleDetailView: View {
                         Button("Play \(ep.name)") {
                             player.play(queue: VaultQueueBuilder.localQueue(store: store, item: item),
                                         startingAt: ix)
-                            showPlayer = true
+                            player.showPlayer = true
                         }
                         .accessibilityLabel("Play \(ep.name). \(store.vaultProgressText(forKey: "local:\(item.id):\(ep.file)"))")
                     }
@@ -514,7 +511,7 @@ struct TitleDetailView: View {
                         Button("Play \(ep.name)") {
                             player.play(queue: VaultQueueBuilder.pcQueue(store: store, item: item),
                                         startingAt: ix)
-                            showPlayer = true
+                            player.showPlayer = true
                         }
                         .accessibilityLabel("Play \(ep.name), streamed from your PC. \(store.vaultProgressText(forKey: "pc:\(item.id):\(ep.id)"))")
                     }

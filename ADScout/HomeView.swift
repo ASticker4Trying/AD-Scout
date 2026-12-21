@@ -90,8 +90,8 @@ struct HomeView: View {
                     .accessibilityLabel("Recently viewed. Re-open the last titles you checked, with their verdicts and when you last checked them.")
 
                     if player.current != nil {
-                        NavigationLink {
-                            VaultNowPlayingView()
+                        Button {
+                            player.showPlayer = true
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Now playing")
@@ -180,6 +180,18 @@ struct HomeView: View {
             }
             .navigationDestination(for: SeasonRoute.self) { route in
                 SeasonDetailView(ref: route.ref, season: route.season)
+            }
+            .navigationDestination(isPresented: $player.showPlayer) {
+                VaultNowPlayingView()
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Label("Settings", systemImage: "gear")
+                    }
+                }
             }
             .onAppear {
                 refreshSnapshots()

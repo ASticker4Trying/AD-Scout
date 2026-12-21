@@ -29,9 +29,19 @@ struct ContentView: View {
                 .tabItem { Label("Watched", systemImage: "checkmark.circle") }
                 .tag(3)
 
-            SettingsView()
-                .tabItem { Label("Settings", systemImage: "gear") }
-                .tag(4)
+            // The vault Downloads screen became the
+            // Library tab (2.2.1); Settings moved behind
+            // gear buttons on Home and Library — five tabs
+            // is the iPhone's comfortable limit, and a
+            // sixth would have collapsed into a More tab.
+            NavigationStack {
+                VaultDownloadsView()
+                    .navigationDestination(isPresented: $player.showPlayer) {
+                        VaultNowPlayingView()
+                    }
+            }
+            .tabItem { Label("Library", systemImage: "arrow.down.circle") }
+            .tag(4)
         }
         .task {
             player.attach(store: store)

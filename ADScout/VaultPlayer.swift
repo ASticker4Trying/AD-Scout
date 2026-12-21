@@ -27,12 +27,20 @@ final class VaultPlayer: ObservableObject {
     @Published var position: Double = 0
     @Published var duration: Double = 0
     @Published var rate: Float = 1.0
+    /// Last playback failure, in plain words — shown on
+    /// the Now Playing screen and logged to the bridge.
+    @Published var lastError: String?
+    /// Set by any screen's Play button; the Now Playing
+    /// destination is registered once per stack root and
+    /// bound to this flag (2.2.1).
+    @Published var showPlayer = false
 
     weak var store: ScoutStore?
 
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var statusObservation: NSKeyValueObservation?
     private var lastSavedPosition: Double = -100
 
     static let rates: [Float] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
@@ -57,6 +65,18 @@ final class VaultPlayer: ObservableObject {
 
     private func startCurrent() {
         guard let playable = current else { return }
+        // A local episode whose file isn't there (deleted
+        // under us, a half-finished unpack) must say so —
+        // not hand AVPlayer a dead URL (2.2.1).
+        if playable.url.isFileURL,
+           !FileManager.default.fileExists(atPath: playable.url.path) {
+            lastError = "That episode's file isn't on this iPhone anymore."
+            isPlaying = false
+            Announce.post(lastError!)
+            AppLog.post("play failed, file missing: \(playable.positionKey)", store: store)
+            return
+        }
+        lastError = nil
         teardownItem()
         let asset: AVURLAsset
         if playable.headers.isEmpty {
@@ -104,6 +124,17 @@ final class VaultPlayer: ObservableObject {
                 }
             }
         }
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            guard observed.status == .failed else { return }
+            let message = observed.error?.localizedDescription ?? "unknown error"
+            Task { @MainActor in
+                guard let self else { return }
+                self.lastError = "That episode couldn't be played: \(message)"
+                self.isPlaying = false
+                Announce.post(self.lastError!)
+                AppLog.post("item failed \(self.current?.positionKey ?? "?"): \(message)", store: self.store)
+            }
+        }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { [weak self] _ in
@@ -114,6 +145,7 @@ final class VaultPlayer: ObservableObject {
         isPlaying = true
         updateNowPlaying()
         Announce.post("Playing \(playable.episodeName).")
+        AppLog.post("play \(playable.positionKey) from \(playable.url.isFileURL ? "file" : "stream")", store: store)
     }
 
     private func itemEnded() {
@@ -190,6 +222,7 @@ final class VaultPlayer: ObservableObject {
     }
 
     private func teardownItem() {
+        statusObservation = nil
         if let timeObserver, let player {
             player.removeTimeObserver(timeObserver)
         }
@@ -269,19 +302,26 @@ struct VaultNowPlayingView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+                if let error = player.lastError {
+                    Section {
+                        Text(error)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Section {
                     Text(positionText)
                         .accessibilityLabel(positionLabel)
-                    Slider(
-                        value: Binding(
-                            get: { player.position },
-                            set: { player.seek(to: $0) }
-                        ),
-                        in: 0...max(player.duration, 1),
-                        step: 30
-                    )
-                    .accessibilityLabel("Position")
-                    .disabled(player.duration <= 0)
+                    if player.duration > 0 {
+                        Slider(
+                            value: Binding(
+                                get: { player.position },
+                                set: { player.seek(to: $0) }
+                            ),
+                            in: 0...player.duration,
+                            step: min(30, player.duration / 4)
+                        )
+                        .accessibilityLabel("Position")
+                    }
                 }
                 Section {
                     Button {

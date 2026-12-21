@@ -47,7 +47,6 @@ struct VaultDownloadsView: View {
     @State private var pcItems: [VaultLibraryItem] = []
     @State private var jobs: [VaultJob] = []
     @State private var pcReached = false
-    @State private var showPlayer = false
     @State private var localToDelete: VaultLocalItem?
     @State private var pcToDelete: VaultLibraryItem?
 
@@ -56,7 +55,7 @@ struct VaultDownloadsView: View {
             if player.current != nil {
                 Section {
                     Button("Now playing: \(player.current?.episodeName ?? "")") {
-                        showPlayer = true
+                        player.showPlayer = true
                     }
                     .accessibilityLabel("Now playing: \(player.current?.episodeName ?? ""). Open the player.")
                 }
@@ -76,7 +75,7 @@ struct VaultDownloadsView: View {
                         ) {
                             player.play(queue: VaultQueueBuilder.localQueue(store: store, item: item),
                                         startingAt: ix)
-                            showPlayer = true
+                            player.showPlayer = true
                         }
                         .swipeActions(edge: .trailing) {
                             Button("Delete episode", role: .destructive) {
@@ -107,7 +106,7 @@ struct VaultDownloadsView: View {
                         ) {
                             player.play(queue: VaultQueueBuilder.pcQueue(store: store, item: item),
                                         startingAt: ix)
-                            showPlayer = true
+                            player.showPlayer = true
                         }
                         .swipeActions(edge: .trailing) {
                             Button("Delete episode", role: .destructive) {
@@ -142,9 +141,15 @@ struct VaultDownloadsView: View {
                 }
             }
         }
-        .navigationTitle("Downloads")
-        .navigationDestination(isPresented: $showPlayer) {
-            VaultNowPlayingView()
+        .navigationTitle("Library")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    SettingsView()
+                } label: {
+                    Label("Settings", systemImage: "gear")
+                }
+            }
         }
         .task { await refreshPC() }
         .confirmationDialog(

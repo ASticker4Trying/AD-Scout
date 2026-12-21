@@ -158,11 +158,13 @@ final class VaultBrowserModel: ObservableObject {
                 statusText = "Unpacking…"
                 let item = try Self.unpack(file: file, context: context)
                 store.addVaultLocalItem(item)
-                statusText = "Saved on this iPhone: \(item.episodes.count) \(item.episodes.count == 1 ? "episode" : "episodes"). Find it under Downloads on the Home tab."
+                statusText = "Saved on this iPhone: \(item.episodes.count) \(item.episodes.count == 1 ? "episode" : "episodes"). Find it in the Library tab."
                 Announce.post("Downloaded. \(item.episodes.count) episodes saved on this iPhone.")
+                AppLog.post("phone download ok: \(context.title) \(item.episodes.count) episodes", store: store)
             } catch {
                 statusText = "The download didn't finish. \(error.localizedDescription)"
                 Announce.post("The download didn't finish.")
+                AppLog.post("phone download failed: \(error.localizedDescription)", store: store)
             }
         }
     }
@@ -179,11 +181,13 @@ final class VaultBrowserModel: ObservableObject {
                     season: context.season, label: context.label,
                     tmdbId: context.tmdbId
                 )
-                statusText = "Sent to your PC. It downloads and unpacks there — watch Downloads on the Home tab for it to land."
+                statusText = "Sent to your PC. It downloads and unpacks there — watch the Library tab for it to land."
                 Announce.post("Sent to your PC.")
+                AppLog.post("pc send ok: \(context.title)", store: store)
             } catch {
                 statusText = "Couldn't reach the bridge. Is the PC on?"
                 Announce.post("Couldn't reach the bridge.")
+                AppLog.post("pc send failed: \(error.localizedDescription)", store: store)
             }
         }
     }

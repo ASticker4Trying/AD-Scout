@@ -92,6 +92,16 @@ struct BridgeClient {
         }
     }
 
+    /// One diagnostics line to the bridge's applog;
+    /// failures are ignored by design.
+    func postApplog(_ message: String) async {
+        guard var request = try? makeRequest(path: "/applog", queryItems: []) else { return }
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["msg": message])
+        _ = try? await session.data(for: request)
+    }
+
     /// Hand a vault download to the PC: it fetches with the
     /// session cookies from the in-app vault browser,
     /// unpacks, indexes, and streams it back on demand.

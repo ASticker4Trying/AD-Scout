@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     @EnvironmentObject private var store: ScoutStore
+    @EnvironmentObject private var player: VaultPlayer
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
     @State private var results: [SearchResultItem] = []
@@ -127,6 +128,9 @@ struct SearchView: View {
             .navigationTitle("Search")
             .navigationDestination(for: TitleRef.self) { ref in
                 TitleDetailView(ref: ref)
+            }
+            .navigationDestination(isPresented: $player.showPlayer) {
+                VaultNowPlayingView()
             }
             .navigationDestination(for: SeasonRoute.self) { route in
                 SeasonDetailView(ref: route.ref, season: route.season)
