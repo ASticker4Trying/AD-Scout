@@ -418,6 +418,27 @@ final class ScoutStore: ObservableObject {
         save()
     }
 
+    /// Remove one episode of a local item (2.2): the file
+    /// goes, its saved position goes, and an item left
+    /// with no episodes removes itself.
+    func removeVaultLocalEpisode(item: VaultLocalItem, episode: VaultLocalEpisode) {
+        guard let ix = vaultLocal.firstIndex(where: { $0.id == item.id }) else { return }
+        var updated = vaultLocal[ix]
+        let fileURL = vaultLocalFileURL(item: item, episode: episode)
+        try? FileManager.default.removeItem(at: fileURL)
+        updated.episodes.removeAll { $0.id == episode.id }
+        vaultPositions.removeValue(forKey: "local:\(item.id):\(episode.file)")
+        vaultDurations.removeValue(forKey: "local:\(item.id):\(episode.file)")
+        if updated.episodes.isEmpty {
+            vaultLocal.remove(at: ix)
+            let dir = ScoutStore.vaultDownloadsDir().appendingPathComponent(item.id, isDirectory: true)
+            try? FileManager.default.removeItem(at: dir)
+        } else {
+            vaultLocal[ix] = updated
+        }
+        save()
+    }
+
     func vaultPosition(forKey key: String) -> Double {
         vaultPositions[key] ?? 0
     }

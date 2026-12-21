@@ -78,6 +78,11 @@ struct VaultDownloadsView: View {
                                         startingAt: ix)
                             showPlayer = true
                         }
+                        .swipeActions(edge: .trailing) {
+                            Button("Delete episode", role: .destructive) {
+                                store.removeVaultLocalEpisode(item: item, episode: ep)
+                            }
+                        }
                     }
                     Button("Delete \(item.title) from this iPhone", role: .destructive) {
                         localToDelete = item
@@ -103,6 +108,14 @@ struct VaultDownloadsView: View {
                             player.play(queue: VaultQueueBuilder.pcQueue(store: store, item: item),
                                         startingAt: ix)
                             showPlayer = true
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button("Delete episode", role: .destructive) {
+                                Task {
+                                    try? await store.client.vaultDeleteEpisode(id: item.id, ep: ep.id)
+                                    await refreshPC()
+                                }
+                            }
                         }
                     }
                     Button("Delete \(item.title) from the PC", role: .destructive) {

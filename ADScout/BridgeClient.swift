@@ -117,6 +117,11 @@ struct BridgeClient {
         return response.jobs
     }
 
+    func vaultDeleteEpisode(id: String, ep: String) async throws {
+        struct OK: Decodable { var ok: Bool }
+        let _: OK = try await post(path: "/adscout/vault-delete-episode", body: ["id": id, "ep": ep])
+    }
+
     func vaultDelete(id: String) async throws {
         struct OK: Decodable { var ok: Bool }
         let _: OK = try await post(path: "/adscout/vault-delete", body: ["id": id])
