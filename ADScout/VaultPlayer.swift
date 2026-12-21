@@ -281,20 +281,25 @@ final class VaultPlayer: ObservableObject {
             Task { @MainActor in self?.toggle() }
             return .success
         }
-        // Next/previous track (2.2.2): the AirPods
-        // double-squeeze arrives as nextTrackCommand —
-        // 2.2 never registered these at all, which is
-        // why squeezing did nothing.
+        // Next/previous track (2.2.2, remapped 2.2.3):
+        // the AirPods double-squeeze arrives as
+        // nextTrackCommand — 2.2 never registered it at
+        // all, which is why squeezing did nothing. Kita's
+        // mapping: double-squeeze = skip forward 30,
+        // triple-squeeze = back 30 (NOT episode jumps —
+        // episodes auto-advance at the end on their own,
+        // and the player screen keeps its Next Episode
+        // button).
         center.nextTrackCommand.isEnabled = true
         center.nextTrackCommand.addTarget { [weak self] _ in
-            AppLog.post("remote next", store: self?.store)
-            Task { @MainActor in self?.playNext() }
+            AppLog.post("remote next (skip forward)", store: self?.store)
+            Task { @MainActor in self?.skip(by: 30) }
             return .success
         }
         center.previousTrackCommand.isEnabled = true
         center.previousTrackCommand.addTarget { [weak self] _ in
-            AppLog.post("remote previous", store: self?.store)
-            Task { @MainActor in self?.playPrevious() }
+            AppLog.post("remote previous (skip back)", store: self?.store)
+            Task { @MainActor in self?.skip(by: -30) }
             return .success
         }
         center.skipForwardCommand.isEnabled = true
