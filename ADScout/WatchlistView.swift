@@ -5,6 +5,15 @@ struct WatchlistView: View {
     /// Where focus lands after a swipe delete removes the
     /// row it was on (F8).
     @AccessibilityFocusState private var focusedEntry: String?
+    /// A-to-Z ordering (2.0); off = the order titles were
+    /// added, as before.
+    @State private var sortAlpha = false
+
+    private var shownWatchlist: [WatchEntry] {
+        sortAlpha
+            ? store.watchlist.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            : store.watchlist
+    }
 
     var body: some View {
         NavigationStack {
@@ -14,7 +23,14 @@ struct WatchlistView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("Your watchlist is empty.")
                 } else {
-                    ForEach(store.watchlist) { entry in
+                    Picker("Sort order", selection: $sortAlpha) {
+                        Text("Order added").tag(false)
+                        Text("A to Z").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("Sort watchlist: order added, or A to Z")
+
+                    ForEach(shownWatchlist) { entry in
                         NavigationLink(value: entry.ref) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(entry.title)
@@ -78,7 +94,7 @@ struct WatchlistView: View {
     /// took the deleted row's place (or the previous row
     /// if it was last), and the removal is announced (F8).
     private func deleteEntries(at offsets: IndexSet) {
-        let doomed = offsets.map { store.watchlist[$0] }
+        let doomed = offsets.map { shownWatchlist[$0] }
         guard !doomed.isEmpty else { return }
         let doomedIds = Set(doomed.map { $0.id })
         let remaining = store.watchlist.filter { !doomedIds.contains($0.id) }

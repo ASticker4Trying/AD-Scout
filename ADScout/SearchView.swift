@@ -7,6 +7,10 @@ struct SearchView: View {
     @State private var results: [SearchResultItem] = []
     @State private var status = "Type a title, then tap Search."
     @State private var isSearching = false
+    /// Result type filter (2.0): 0 = all, 1 = movies,
+    /// 2 = shows. Applied on the phone — the bridge now
+    /// returns up to 40 merged results.
+    @State private var typeFilter = 0
     /// Focus lands on the first result when a search
     /// completes (F4).
     @AccessibilityFocusState private var focusedResult: String?
@@ -27,6 +31,18 @@ struct SearchView: View {
                 .padding(.horizontal)
                 .padding(.top, 8)
 
+                if !results.isEmpty {
+                    Picker("Filter results", selection: $typeFilter) {
+                        Text("All").tag(0)
+                        Text("Movies").tag(1)
+                        Text("Shows").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal)
+                    .padding(.top, 4)
+                    .accessibilityLabel("Filter results: all, movies, or shows")
+                }
+
                 List {
                     // The spinner lives inside the list, so
                     // it never pushes the search bar and the
@@ -41,8 +57,11 @@ struct SearchView: View {
                     if results.isEmpty {
                         Text(status)
                             .foregroundStyle(.secondary)
+                    } else if filteredResults.isEmpty {
+                        Text(typeFilter == 1 ? "No movies in these results." : "No shows in these results.")
+                            .foregroundStyle(.secondary)
                     } else {
-                        ForEach(results) { item in
+                        ForEach(filteredResults) { item in
                             NavigationLink(value: item.ref) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title)
@@ -50,6 +69,11 @@ struct SearchView: View {
                                     Text(detailLine(item))
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
+                                    if let badge = adBadge(item) {
+                                        Text(badge)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                    }
                                     if let overview = item.overview, !overview.isEmpty {
                                         Text(overview)
                                             .font(.footnote)
@@ -99,8 +123,30 @@ struct SearchView: View {
     }
 
     private func accessibilityLine(_ item: SearchResultItem) -> String {
-        if let year = item.year { return "\(item.title), \(item.typeLabel), \(year)." }
-        return "\(item.title), \(item.typeLabel)."
+        var line = item.title + ", " + item.typeLabel
+        if let year = item.year { line += ", \(year)" }
+        line += "."
+        if let badge = adBadge(item) { line += " " + badge + "." }
+        return line
+    }
+
+    private var filteredResults: [SearchResultItem] {
+        switch typeFilter {
+        case 1: return results.filter { $0.type == "movie" }
+        case 2: return results.filter { $0.type == "tv" }
+        default: return results
+        }
+    }
+
+    /// AD badge for a result the app already holds a verdict
+    /// for (2.0): no new bridge calls — the verdict cache
+    /// either knows this title or it doesn't.
+    private func adBadge(_ item: SearchResultItem) -> String? {
+        guard let verdict = store.cachedVerdict(tmdbId: item.tmdbId, type: item.type),
+              verdict.adp.status == "found" else { return nil }
+        return verdict.adp.services.isEmpty
+            ? "Audio description available"
+            : "AD on: \(verdict.adp.services.joined(separator: ", "))"
     }
 
     private func runSearch() {

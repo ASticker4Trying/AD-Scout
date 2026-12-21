@@ -146,7 +146,13 @@ struct SeasonDetailView: View {
             if let cached = store.cachedSeason(tmdbId: ref.tmdbId, season: season) {
                 seasonInfo = cached
             }
-            focusNextUnwatchedIfNeeded()
+            // Same delayed landing as the title page (2.0):
+            // a focus move made inside the push transition
+            // can strand VoiceOver on the previous screen.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                focusNextUnwatchedIfNeeded()
+            }
             await reload(announceLoad: !hadCache)
         }
     }

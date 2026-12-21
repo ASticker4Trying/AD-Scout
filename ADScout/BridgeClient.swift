@@ -6,7 +6,7 @@ enum BridgeError: Error {
     case unreachable
 }
 
-/// Talks to the AD Scout endpoints on the user's own self-hosted bridge.
+/// Talks to the AD Scout endpoints on Kita's PC bridge.
 /// Patient timeouts: the bridge sometimes has to fetch and
 /// parse slow listing sites, so nothing here is in a hurry.
 struct BridgeClient {
@@ -107,6 +107,40 @@ struct BridgeClient {
     /// as BridgeError.http(404).
     func newlyDescribed() async throws -> PopularResponse {
         return try await get(path: "/adscout/newly-described", queryItems: [], session: slowSession)
+    }
+
+    /// TMDB's genre lists for the Browse screen (2.0).
+    func genres() async throws -> GenresResponse {
+        return try await get(path: "/adscout/genres", queryItems: [])
+    }
+
+    /// One page of category browsing (2.0). Sort is
+    /// "popular", "alpha" or "newest".
+    func browse(type: String, genreId: Int, sort: String, page: Int) async throws -> BrowseResponse {
+        return try await get(
+            path: "/adscout/browse",
+            queryItems: [
+                URLQueryItem(name: "type", value: type),
+                URLQueryItem(name: "genre", value: String(genreId)),
+                URLQueryItem(name: "sort", value: sort),
+                URLQueryItem(name: "page", value: String(page)),
+            ]
+        )
+    }
+
+    /// The AD-confirmed browse for one category (2.0): the
+    /// bridge checks candidates against the AD listings,
+    /// which can take up to a minute on a cold cache — slow
+    /// session, like Popular.
+    func browseAd(type: String, genreId: Int) async throws -> BrowseAdResponse {
+        return try await get(
+            path: "/adscout/browse-ad",
+            queryItems: [
+                URLQueryItem(name: "type", value: type),
+                URLQueryItem(name: "genre", value: String(genreId)),
+            ],
+            session: slowSession
+        )
     }
 
     /// Cheap reachability check for Settings' Test

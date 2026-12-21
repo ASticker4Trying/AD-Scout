@@ -257,7 +257,17 @@ struct TitleDetailView: View {
             // fetch, and the fetch no longer moves focus
             // when it lands (reload announces the verdict
             // instead).
-            focus = .heading
+            // Land focus on the heading only AFTER the push
+            // transition settles (2.0). Setting it on the
+            // first frame, mid-transition, could strand
+            // VoiceOver back on the list screen: the page
+            // had pushed, but VoiceOver never arrived — the
+            // tap looked like it did nothing until Back was
+            // pressed and the title opened again.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                focus = .heading
+            }
             await reload()
             if ref.type == "tv" {
                 await probeSpecials()

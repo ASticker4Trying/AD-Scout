@@ -63,6 +63,19 @@ struct HomeView: View {
                     .accessibilityLabel("Newly described. Browse movies and shows that just gained audio description.")
 
                     NavigationLink {
+                        BrowseView()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Browse by category")
+                                .font(.headline)
+                            Text("Every movie and show by genre — A to Z, newest, or most popular — plus a list confirmed to have audio description.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel("Browse by category. Movies and shows by genre, with a list confirmed to have audio description.")
+
+                    NavigationLink {
                         RecentlyViewedView()
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {

@@ -6,8 +6,22 @@ struct WatchedView: View {
     /// row it was on (F8).
     @AccessibilityFocusState private var focusedEntry: String?
 
-    private var movies: [WatchedEntry] { store.watched.filter { $0.type == "movie" } }
-    private var shows: [WatchedEntry] { store.watched.filter { $0.type == "tv" } }
+    /// A-to-Z ordering within each section (2.0); off =
+    /// the order titles were marked watched, as before.
+    @State private var sortAlpha = false
+
+    private var movies: [WatchedEntry] {
+        let list = store.watched.filter { $0.type == "movie" }
+        return sortAlpha
+            ? list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            : list
+    }
+    private var shows: [WatchedEntry] {
+        let list = store.watched.filter { $0.type == "tv" }
+        return sortAlpha
+            ? list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            : list
+    }
     /// Next unwatched episode per show, keyed by entry id —
     /// drives both the deep link (C2) and the row's
     /// "Next:" line (C6).
@@ -18,6 +32,15 @@ struct WatchedView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !store.watched.isEmpty {
+                    Picker("Sort order", selection: $sortAlpha) {
+                        Text("Order added").tag(false)
+                        Text("A to Z").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("Sort watched list: order added, or A to Z")
+                }
+
                 if store.watched.isEmpty {
                     Text("Nothing marked watched yet. Open a movie and tap “Mark as watched”, or open a show and tick off its seasons.")
                         .foregroundStyle(.secondary)

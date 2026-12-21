@@ -340,6 +340,85 @@ struct PopularResponse: Codable, Equatable {
     }
 }
 
+// MARK: - Browse (2.0: GET /adscout/genres, /browse, /browse-ad)
+
+struct GenreItem: Codable, Identifiable, Equatable {
+    var id: Int
+    var name: String
+}
+
+struct GenresResponse: Codable {
+    var movie: [GenreItem] = []
+    var tv: [GenreItem] = []
+
+    enum CodingKeys: String, CodingKey { case movie, tv }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        movie = try c.decodeIfPresent([GenreItem].self, forKey: .movie) ?? []
+        tv = try c.decodeIfPresent([GenreItem].self, forKey: .tv) ?? []
+    }
+}
+
+/// One page of category browsing: same row shape as search,
+/// plus the paging counters for "Load more".
+struct BrowseResponse: Codable {
+    var results: [SearchResultItem] = []
+    var page: Int = 1
+    var totalPages: Int = 1
+
+    enum CodingKeys: String, CodingKey { case results, page, totalPages }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        results = try c.decodeIfPresent([SearchResultItem].self, forKey: .results) ?? []
+        page = try c.decodeIfPresent(Int.self, forKey: .page) ?? 1
+        totalPages = try c.decodeIfPresent(Int.self, forKey: .totalPages) ?? 1
+    }
+}
+
+/// One row of the AD-confirmed browse: a title the bridge
+/// has verified against the AD listings, with its services.
+struct BrowseAdItem: Codable, Identifiable, Equatable {
+    var tmdbId: Int
+    var type: String
+    var title: String
+    var year: Int?
+    var overview: String?
+    var services: [String] = []
+
+    var id: String { "\(type)-\(tmdbId)" }
+    var typeLabel: String { type == "tv" ? "Show" : "Movie" }
+    var ref: TitleRef { TitleRef(tmdbId: tmdbId, type: type, title: title, year: year, overview: overview) }
+    var servicesLine: String {
+        services.isEmpty ? "Audio description available"
+                         : "AD on: \(services.joined(separator: ", "))"
+    }
+
+    enum CodingKeys: String, CodingKey { case tmdbId, type, title, year, overview, services }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tmdbId = try c.decodeIfPresent(Int.self, forKey: .tmdbId) ?? 0
+        type = try c.decodeIfPresent(String.self, forKey: .type) ?? "movie"
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        overview = try c.decodeIfPresent(String.self, forKey: .overview)
+        services = try c.decodeIfPresent([String].self, forKey: .services) ?? []
+    }
+}
+
+struct BrowseAdResponse: Codable {
+    var items: [BrowseAdItem] = []
+
+    enum CodingKeys: String, CodingKey { case items }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decodeIfPresent([BrowseAdItem].self, forKey: .items) ?? []
+    }
+}
+
 // MARK: - Local state
 
 struct WatchEntry: Codable, Identifiable, Equatable {
