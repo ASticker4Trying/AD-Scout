@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var store: ScoutStore
+    @EnvironmentObject private var player: VaultPlayer
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection = 0
 
@@ -33,6 +34,7 @@ struct ContentView: View {
                 .tag(4)
         }
         .task {
+            player.attach(store: store)
             // Launch check: refresh the watchlist once per
             // opening so Home's "New for you" is current.
             guard !store.didLaunchCheck else { return }

@@ -753,3 +753,72 @@ enum ServiceCatalog {
         return myServices.contains { canonical($0) == target }
     }
 }
+
+// MARK: - Audio Vault media (2.2)
+
+/// One episode inside a vault item, as the bridge's
+/// library lists it (PC copies) — the file name stays
+/// bridge-side; the app streams by item + episode id.
+struct VaultLibraryEpisode: Codable, Identifiable {
+    var id: String
+    var name: String
+    var size: Int = 0
+}
+
+/// A downloaded vault item on the PC: a movie file or one
+/// season of a show, unpacked and indexed by the bridge.
+struct VaultLibraryItem: Codable, Identifiable {
+    var id: String
+    var title: String
+    var type: String
+    var season: Int?
+    var label: String = ""
+    var tmdbId: Int?
+    var addedAt: Double = 0
+    var episodes: [VaultLibraryEpisode] = []
+}
+
+struct VaultLibraryResponse: Codable {
+    var items: [VaultLibraryItem] = []
+}
+
+/// One PC fetch job, as the bridge reports it.
+struct VaultJob: Codable, Identifiable {
+    var id: String
+    var title: String
+    var label: String = ""
+    var state: String // queued | downloading | unpacking | done | failed | needs-login
+    var error: String?
+    var note: String?
+    var itemId: String?
+    var at: Double = 0
+}
+
+struct VaultJobsResponse: Codable {
+    var jobs: [VaultJob] = []
+}
+
+struct VaultFetchResponse: Codable {
+    var jobId: String
+}
+
+/// A vault item downloaded onto the phone itself. Files
+/// live under the app's VaultDownloads folder, one folder
+/// per item, named by the item id; `file` is the bare file
+/// name inside that folder.
+struct VaultLocalEpisode: Codable, Identifiable, Equatable {
+    var name: String
+    var file: String
+    var id: String { file }
+}
+
+struct VaultLocalItem: Codable, Identifiable, Equatable {
+    var id: String
+    var title: String
+    var type: String
+    var season: Int?
+    var label: String = ""
+    var tmdbId: Int?
+    var addedAt: Double = 0
+    var episodes: [VaultLocalEpisode] = []
+}

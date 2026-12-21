@@ -1,0 +1,354 @@
+import AVFoundation
+import MediaPlayer
+import SwiftUI
+
+/// One playable vault episode: a local file on the phone
+/// or a stream URL on the PC bridge (with its key header).
+struct VaultPlayable: Identifiable {
+    /// Position-store key: "local:<itemId>:<file>" or
+    /// "pc:<itemId>:<epId>".
+    var positionKey: String
+    var showTitle: String
+    var episodeName: String
+    var url: URL
+    var headers: [String: String] = [:]
+    var id: String { positionKey }
+}
+
+/// The Audio Vault player (2.2): AVPlayer with background
+/// audio, lock-screen info and remote commands, per-episode
+/// resume, speed control and 30-second skips. One queue —
+/// the episodes of one downloaded item — with auto-advance.
+@MainActor
+final class VaultPlayer: ObservableObject {
+    @Published var queue: [VaultPlayable] = []
+    @Published var index = 0
+    @Published var isPlaying = false
+    @Published var position: Double = 0
+    @Published var duration: Double = 0
+    @Published var rate: Float = 1.0
+
+    weak var store: ScoutStore?
+
+    private var player: AVPlayer?
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+    private var lastSavedPosition: Double = -100
+
+    static let rates: [Float] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
+    var current: VaultPlayable? {
+        queue.indices.contains(index) ? queue[index] : nil
+    }
+    var hasNext: Bool { index + 1 < queue.count }
+
+    func attach(store: ScoutStore) {
+        self.store = store
+    }
+
+    // MARK: - Playback
+
+    func play(queue newQueue: [VaultPlayable], startingAt start: Int) {
+        guard newQueue.indices.contains(start) else { return }
+        queue = newQueue
+        index = start
+        startCurrent()
+    }
+
+    private func startCurrent() {
+        guard let playable = current else { return }
+        teardownItem()
+        let asset: AVURLAsset
+        if playable.headers.isEmpty {
+            asset = AVURLAsset(url: playable.url)
+        } else {
+            asset = AVURLAsset(url: playable.url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": playable.headers,
+            ])
+        }
+        let item = AVPlayerItem(asset: asset)
+        let av = AVPlayer(playerItem: item)
+        player = av
+        position = 0
+        duration = 0
+        lastSavedPosition = -100
+
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch { /* playback still works foreground-only */ }
+
+        // Resume where he left off, unless he finished it.
+        let saved = store?.vaultPosition(forKey: playable.positionKey) ?? 0
+        let savedDuration = store?.vaultDurations[playable.positionKey] ?? 0
+        if saved > 5, savedDuration == 0 || saved < savedDuration - 10 {
+            av.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
+            position = saved
+        }
+
+        timeObserver = av.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            guard let self else { return }
+            Task { @MainActor in
+                self.position = time.seconds.isFinite ? time.seconds : 0
+                if let d = self.player?.currentItem?.duration.seconds, d.isFinite, d > 0 {
+                    self.duration = d
+                    if let key = self.current?.positionKey {
+                        self.store?.setVaultDuration(d, forKey: key)
+                    }
+                }
+                if abs(self.position - self.lastSavedPosition) > 5 {
+                    self.savePosition()
+                }
+            }
+        }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.itemEnded() }
+        }
+        installRemoteCommands()
+        av.rate = rate
+        isPlaying = true
+        updateNowPlaying()
+        Announce.post("Playing \(playable.episodeName).")
+    }
+
+    private func itemEnded() {
+        if let key = current?.positionKey, duration > 0 {
+            store?.setVaultPosition(duration, forKey: key)
+        }
+        if hasNext {
+            index += 1
+            startCurrent()
+        } else {
+            isPlaying = false
+            updateNowPlaying()
+            Announce.post("Finished.")
+        }
+    }
+
+    func toggle() {
+        guard let av = player else { return }
+        if isPlaying {
+            av.pause()
+            isPlaying = false
+            savePosition()
+        } else {
+            av.rate = rate
+            isPlaying = true
+        }
+        updateNowPlaying()
+    }
+
+    func skip(by seconds: Double) {
+        guard let av = player else { return }
+        let target = max(0, position + seconds)
+        av.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        position = target
+        updateNowPlaying()
+    }
+
+    func seek(to seconds: Double) {
+        guard let av = player else { return }
+        av.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        position = seconds
+        updateNowPlaying()
+    }
+
+    func playNext() {
+        guard hasNext else { return }
+        savePosition()
+        index += 1
+        startCurrent()
+    }
+
+    func setRate(_ newRate: Float) {
+        rate = newRate
+        if isPlaying { player?.rate = newRate }
+        updateNowPlaying()
+    }
+
+    func stop() {
+        savePosition()
+        teardownItem()
+        player = nil
+        queue = []
+        index = 0
+        isPlaying = false
+        position = 0
+        duration = 0
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    private func savePosition() {
+        guard let key = current?.positionKey else { return }
+        lastSavedPosition = position
+        store?.setVaultPosition(position, forKey: key)
+    }
+
+    private func teardownItem() {
+        if let timeObserver, let player {
+            player.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+        endObserver = nil
+        player?.pause()
+    }
+
+    // MARK: - Lock screen / remotes
+
+    private var remoteCommandsInstalled = false
+
+    private func installRemoteCommands() {
+        guard !remoteCommandsInstalled else { return }
+        remoteCommandsInstalled = true
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in if self?.isPlaying == false { self?.toggle() } }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in if self?.isPlaying == true { self?.toggle() } }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.toggle() }
+            return .success
+        }
+        center.skipForwardCommand.preferredIntervals = [30]
+        center.skipForwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.skip(by: 30) }
+            return .success
+        }
+        center.skipBackwardCommand.preferredIntervals = [30]
+        center.skipBackwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.skip(by: -30) }
+            return .success
+        }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            Task { @MainActor in self?.seek(to: e.positionTime) }
+            return .success
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard let playable = current else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle: playable.episodeName,
+            MPMediaItemPropertyArtist: playable.showTitle,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0.0,
+        ]
+    }
+}
+
+/// The Now Playing screen for vault episodes: transport
+/// buttons big and plain, a position slider VoiceOver can
+/// adjust in 30-second steps, speed, and next-episode.
+struct VaultNowPlayingView: View {
+    @EnvironmentObject private var player: VaultPlayer
+
+    var body: some View {
+        List {
+            if let current = player.current {
+                Section {
+                    Text(current.showTitle)
+                        .font(.headline)
+                    Text(current.episodeName)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Section {
+                    Text(positionText)
+                        .accessibilityLabel(positionLabel)
+                    Slider(
+                        value: Binding(
+                            get: { player.position },
+                            set: { player.seek(to: $0) }
+                        ),
+                        in: 0...max(player.duration, 1),
+                        step: 30
+                    )
+                    .accessibilityLabel("Position")
+                    .disabled(player.duration <= 0)
+                }
+                Section {
+                    Button {
+                        player.skip(by: -30)
+                    } label: {
+                        Label("Back 30 seconds", systemImage: "gobackward.30")
+                    }
+                    Button {
+                        player.toggle()
+                    } label: {
+                        Label(player.isPlaying ? "Pause" : "Play",
+                              systemImage: player.isPlaying ? "pause.fill" : "play.fill")
+                    }
+                    Button {
+                        player.skip(by: 30)
+                    } label: {
+                        Label("Forward 30 seconds", systemImage: "goforward.30")
+                    }
+                    if player.hasNext {
+                        Button {
+                            player.playNext()
+                        } label: {
+                            Label("Next episode", systemImage: "forward.end.fill")
+                        }
+                    }
+                }
+                Section {
+                    Picker("Playback speed", selection: Binding(
+                        get: { player.rate },
+                        set: { player.setRate($0) }
+                    )) {
+                        ForEach(VaultPlayer.rates, id: \.self) { r in
+                            Text(r == 1.0 ? "Normal (1×)" : String(format: "%g×", Double(r))).tag(r)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityLabel("Playback speed")
+                }
+                Section {
+                    Button("Stop and clear", role: .destructive) {
+                        player.stop()
+                    }
+                }
+            } else {
+                Text("Nothing is playing.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Now playing")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var positionText: String {
+        "\(Self.clock(player.position)) of \(Self.clock(player.duration))"
+    }
+    private var positionLabel: String {
+        "Position: \(Self.spoken(player.position)) of \(Self.spoken(player.duration))"
+    }
+    static func clock(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "0:00" }
+        let total = Int(seconds)
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+    static func spoken(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "0 minutes" }
+        let m = Int(seconds) / 60
+        let s = Int(seconds) % 60
+        return s > 0 ? "\(m) minutes \(s) seconds" : "\(m) minutes"
+    }
+}

@@ -54,6 +54,14 @@ final class ScoutStore: ObservableObject {
     /// The last searches he ran (2.1), newest first, so a
     /// title can be re-checked without retyping.
     @Published var recentSearches: [String] = []
+    /// Playback positions for vault episodes (2.2), keyed
+    /// "local:<itemId>:<file>" or "pc:<itemId>:<epId>".
+    @Published var vaultPositions: [String: Double] = [:]
+    /// Known durations for vault episodes (2.2), same keys
+    /// as vaultPositions; learned while playing.
+    @Published var vaultDurations: [String: Double] = [:]
+    /// Vault items downloaded onto the phone itself (2.2).
+    @Published var vaultLocal: [VaultLocalItem] = []
 
     @Published var isChecking: Bool = false
     /// In-memory only: the launch check runs once per opening.
@@ -103,12 +111,15 @@ final class ScoutStore: ObservableObject {
         var region: String = "US"
         var recentlyViewed: [RecentEntry] = []
         var recentSearches: [String] = []
+        var vaultPositions: [String: Double] = [:]
+        var vaultDurations: [String: Double] = [:]
+        var vaultLocal: [VaultLocalItem] = []
 
         enum CodingKeys: String, CodingKey {
             case watchlist, watched, hits, seasonCache, popular, newly, bridgeURL, bridgeKey
             case backgroundChecks, backgroundBaselineDone
             case backgroundChecksDefaulted, seededTitlesDone
-            case myServices, region, recentlyViewed, recentSearches
+            case myServices, region, recentlyViewed, recentSearches, vaultPositions, vaultLocal, vaultDurations
         }
 
         init() {}
@@ -131,6 +142,9 @@ final class ScoutStore: ObservableObject {
             region = try c.decodeIfPresent(String.self, forKey: .region) ?? "US"
             recentlyViewed = try c.decodeIfPresent([RecentEntry].self, forKey: .recentlyViewed) ?? []
             recentSearches = try c.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
+            vaultPositions = try c.decodeIfPresent([String: Double].self, forKey: .vaultPositions) ?? [:]
+            vaultDurations = try c.decodeIfPresent([String: Double].self, forKey: .vaultDurations) ?? [:]
+            vaultLocal = try c.decodeIfPresent([VaultLocalItem].self, forKey: .vaultLocal) ?? []
         }
     }
 
@@ -172,6 +186,9 @@ final class ScoutStore: ObservableObject {
         region = snap.region
         recentlyViewed = snap.recentlyViewed
         recentSearches = snap.recentSearches
+        vaultPositions = snap.vaultPositions
+        vaultDurations = snap.vaultDurations
+        vaultLocal = snap.vaultLocal
     }
 
     // MARK: - Saving (coalesced, 1.9)
@@ -218,6 +235,9 @@ final class ScoutStore: ObservableObject {
         snap.region = region
         snap.recentlyViewed = recentlyViewed
         snap.recentSearches = recentSearches
+        snap.vaultPositions = vaultPositions
+        snap.vaultDurations = vaultDurations
+        snap.vaultLocal = vaultLocal
         return snap
     }
 
@@ -364,6 +384,67 @@ final class ScoutStore: ObservableObject {
     func clearRecentSearches() {
         recentSearches = []
         save()
+    }
+
+    // MARK: - Vault downloads on this phone (2.2)
+
+    /// Application Support/VaultDownloads — survives cache
+    /// purges, excluded from nothing in particular; items
+    /// are deleted only from the Downloads screen.
+    static func vaultDownloadsDir() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("VaultDownloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    func vaultLocalFileURL(item: VaultLocalItem, episode: VaultLocalEpisode) -> URL {
+        ScoutStore.vaultDownloadsDir()
+            .appendingPathComponent(item.id, isDirectory: true)
+            .appendingPathComponent(episode.file)
+    }
+
+    func addVaultLocalItem(_ item: VaultLocalItem) {
+        vaultLocal.removeAll { $0.id == item.id }
+        vaultLocal.insert(item, at: 0)
+        save()
+    }
+
+    func removeVaultLocalItem(_ item: VaultLocalItem) {
+        vaultLocal.removeAll { $0.id == item.id }
+        let dir = ScoutStore.vaultDownloadsDir().appendingPathComponent(item.id, isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        vaultPositions = vaultPositions.filter { !$0.key.hasPrefix("local:\(item.id):") }
+        save()
+    }
+
+    func vaultPosition(forKey key: String) -> Double {
+        vaultPositions[key] ?? 0
+    }
+
+    func setVaultPosition(_ seconds: Double, forKey key: String) {
+        vaultPositions[key] = seconds
+        save()
+    }
+
+    func setVaultDuration(_ seconds: Double, forKey key: String) {
+        guard seconds > 0, abs((vaultDurations[key] ?? 0) - seconds) > 1 else { return }
+        vaultDurations[key] = seconds
+        save()
+    }
+
+    /// Short progress words for an episode row: "Finished",
+    /// "12 of 45 minutes played", "Started", or "" when
+    /// nothing is known yet.
+    func vaultProgressText(forKey key: String) -> String {
+        let pos = vaultPositions[key] ?? 0
+        let dur = vaultDurations[key] ?? 0
+        guard pos > 0 else { return "" }
+        if dur > 0 {
+            if pos >= dur - 5 { return "Finished" }
+            return "\(Int(pos / 60)) of \(Int(dur / 60)) minutes played"
+        }
+        return "Started, \(Int(pos / 60)) minutes in"
     }
 
     private func recordRecent(_ verdict: TitleVerdict) {

@@ -10,6 +10,7 @@ struct SeasonRoute: Hashable {
 
 struct TitleDetailView: View {
     @EnvironmentObject private var store: ScoutStore
+    @EnvironmentObject private var player: VaultPlayer
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let ref: TitleRef
 
@@ -19,6 +20,9 @@ struct TitleDetailView: View {
     /// Set when the season-0 probe finds episodes: the
     /// show has specials worth listing (1.6).
     @State private var specialsFound = false
+    /// This title's vault items already on the PC (2.2).
+    @State private var pcVaultItems: [VaultLibraryItem] = []
+    @State private var showPlayer = false
 
     /// Where VoiceOver focus lands: on the heading when
     /// the page appears (1.9 — the heading is built from
@@ -200,6 +204,8 @@ struct TitleDetailView: View {
 
             vaultSections
 
+            downloadedVaultSections
+
             Section("Your Stremio") {
                 Text(stremioText)
                     .accessibilityLabel(stremioText)
@@ -281,12 +287,18 @@ struct TitleDetailView: View {
                 await probeSpecials()
                 if specialsFound != hadSpecials { landFocusOnHeading() }
             }
+            if let items = try? await store.client.vaultLibrary() {
+                pcVaultItems = items.filter { $0.tmdbId == ref.tmdbId }
+            }
         }
         // Changing the region in Settings re-asks the
         // bridge, so the Watch-in section matches the
         // region it names (1.7).
         .onChange(of: store.region) { _, _ in
             Task { _ = await reload() }
+        }
+        .navigationDestination(isPresented: $showPlayer) {
+            VaultNowPlayingView()
         }
     }
 
@@ -454,12 +466,59 @@ struct TitleDetailView: View {
     private func vaultRow(_ version: VaultVersion) -> some View {
         Group {
             if let url = URL(string: version.url) {
-                Link(destination: url) {
+                NavigationLink {
+                    VaultBrowserView(
+                        startURL: url,
+                        context: VaultContext(
+                            title: ref.title,
+                            type: ref.type,
+                            season: vaultSeason(of: version.label),
+                            label: version.label,
+                            tmdbId: ref.tmdbId
+                        )
+                    )
+                } label: {
                     vaultRowLabel(version)
                 }
-                .accessibilityLabel("Download \(version.label) from Audio Vault")
+                .accessibilityLabel("Open \(version.label) in the Audio Vault browser. Downloads stay inside AD Scout.")
             } else {
                 Text(version.label)
+            }
+        }
+    }
+
+    /// Episodes of THIS title already downloaded (2.2) —
+    /// on the phone and on the PC — ready to play without
+    /// leaving the page.
+    @ViewBuilder
+    private var downloadedVaultSections: some View {
+        let local = store.vaultLocal.filter { $0.tmdbId == ref.tmdbId }
+        if !local.isEmpty {
+            Section("Downloaded — on this iPhone") {
+                ForEach(local) { item in
+                    ForEach(Array(item.episodes.enumerated()), id: \.element.id) { ix, ep in
+                        Button("Play \(ep.name)") {
+                            player.play(queue: VaultQueueBuilder.localQueue(store: store, item: item),
+                                        startingAt: ix)
+                            showPlayer = true
+                        }
+                        .accessibilityLabel("Play \(ep.name). \(store.vaultProgressText(forKey: "local:\(item.id):\(ep.file)"))")
+                    }
+                }
+            }
+        }
+        if !pcVaultItems.isEmpty {
+            Section("Downloaded — on my PC") {
+                ForEach(pcVaultItems) { item in
+                    ForEach(Array(item.episodes.enumerated()), id: \.element.id) { ix, ep in
+                        Button("Play \(ep.name)") {
+                            player.play(queue: VaultQueueBuilder.pcQueue(store: store, item: item),
+                                        startingAt: ix)
+                            showPlayer = true
+                        }
+                        .accessibilityLabel("Play \(ep.name), streamed from your PC. \(store.vaultProgressText(forKey: "pc:\(item.id):\(ep.id)"))")
+                    }
+                }
             }
         }
     }

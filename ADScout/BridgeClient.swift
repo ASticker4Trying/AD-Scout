@@ -67,6 +67,76 @@ struct BridgeClient {
         )
     }
 
+
+    // MARK: - Audio Vault media (2.2)
+
+    private func post<T: Decodable>(path: String, body: [String: Any]) async throws -> T {
+        var request = try makeRequest(path: path, queryItems: [])
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw BridgeError.unreachable
+        }
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw BridgeError.http(http.statusCode)
+        }
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw BridgeError.unreachable
+        }
+    }
+
+    /// Hand a vault download to the PC: it fetches with the
+    /// session cookies from the in-app vault browser,
+    /// unpacks, indexes, and streams it back on demand.
+    func vaultFetch(url: String, cookie: String, title: String, type: String,
+                    season: Int?, label: String, tmdbId: Int?) async throws -> String {
+        var body: [String: Any] = [
+            "url": url, "cookie": cookie, "title": title,
+            "type": type, "label": label,
+        ]
+        if let season { body["season"] = season }
+        if let tmdbId { body["tmdbId"] = tmdbId }
+        let response: VaultFetchResponse = try await post(path: "/adscout/vault-fetch", body: body)
+        return response.jobId
+    }
+
+    func vaultLibrary() async throws -> [VaultLibraryItem] {
+        let response: VaultLibraryResponse = try await get(path: "/adscout/vault-library", queryItems: [])
+        return response.items
+    }
+
+    func vaultJobs() async throws -> [VaultJob] {
+        let response: VaultJobsResponse = try await get(path: "/adscout/vault-jobs", queryItems: [])
+        return response.jobs
+    }
+
+    func vaultDelete(id: String) async throws {
+        struct OK: Decodable { var ok: Bool }
+        let _: OK = try await post(path: "/adscout/vault-delete", body: ["id": id])
+    }
+
+    /// Streaming URL for one PC episode, plus the header
+    /// AVPlayer must carry (the bridge key never goes in a
+    /// URL).
+    func vaultStreamURL(item: String, ep: String) -> URL? {
+        let trimmed = baseURLString.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        var components = URLComponents(string: trimmed + "/adscout/vault-stream")
+        components?.queryItems = [
+            URLQueryItem(name: "item", value: item),
+            URLQueryItem(name: "ep", value: ep),
+        ]
+        return components?.url
+    }
+
+    var streamHeaders: [String: String] { ["X-Bridge-Key": key] }
+
     /// The region only steers the bridge's TMDB
     /// watch-providers lookup (1.7); the AD verdict itself
     /// is region-independent. Bridges older than 1.7

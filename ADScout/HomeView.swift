@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject private var store: ScoutStore
+    @EnvironmentObject private var player: VaultPlayer
     @State private var query = ""
     var goSearch: (String) -> Void
 
@@ -87,6 +88,34 @@ struct HomeView: View {
                         }
                     }
                     .accessibilityLabel("Recently viewed. Re-open the last titles you checked, with their verdicts and when you last checked them.")
+
+                    if player.current != nil {
+                        NavigationLink {
+                            VaultNowPlayingView()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Now playing")
+                                    .font(.headline)
+                                Text(player.current?.episodeName ?? "")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityLabel("Now playing: \(player.current?.episodeName ?? ""). Open the player.")
+                    }
+
+                    NavigationLink {
+                        VaultDownloadsView()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Downloads")
+                                .font(.headline)
+                            Text("Audio Vault episodes saved on this iPhone and on your PC — play them right here.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel("Downloads. Audio Vault episodes saved on this iPhone and on your PC.")
                 }
 
                 Section {
