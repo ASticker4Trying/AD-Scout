@@ -17,12 +17,16 @@ struct SearchResultItem: Codable, Identifiable, Hashable {
 
 struct SearchResponse: Codable {
     var results: [SearchResultItem] = []
+    /// True while the bridge has deeper pages to pull
+    /// (2.1 endless search).
+    var more: Bool = false
 
-    enum CodingKeys: String, CodingKey { case results }
+    enum CodingKeys: String, CodingKey { case results, more }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         results = try c.decodeIfPresent([SearchResultItem].self, forKey: .results) ?? []
+        more = try c.decodeIfPresent(Bool.self, forKey: .more) ?? false
     }
 }
 

@@ -154,6 +154,17 @@ struct SeasonDetailView: View {
                 focusNextUnwatchedIfNeeded()
             }
             await reload(announceLoad: !hadCache)
+            // Land again now the episodes are in (2.1): on a
+            // cold season the appear landing ran before any
+            // rows existed, so there was nothing to land on.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                if progress?.hasProgress == true {
+                    focusNextUnwatchedIfNeeded()
+                } else {
+                    focus = .progress
+                }
+            }
         }
     }
 

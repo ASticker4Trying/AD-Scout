@@ -51,6 +51,9 @@ final class ScoutStore: ObservableObject {
     /// in 1.8): every verdict fetched, newest first, one
     /// entry per title, capped at 500.
     @Published var recentlyViewed: [RecentEntry] = []
+    /// The last searches he ran (2.1), newest first, so a
+    /// title can be re-checked without retyping.
+    @Published var recentSearches: [String] = []
 
     @Published var isChecking: Bool = false
     /// In-memory only: the launch check runs once per opening.
@@ -64,18 +67,18 @@ final class ScoutStore: ObservableObject {
     /// pops back (1.9).
     var lastOpenedTitleID: String?
 
-    static let defaultBridgeURL = ""
-    static let defaultBridgeKey = ""
+    static let defaultBridgeURL = "http://100.75.74.122:5032"
+    static let defaultBridgeKey = "67c5e6d4b682ec24c102"
     /// Whether background watchlist checks start out on.
-    /// The public build defaults this off — background
-    /// checks are opt-in.
-    static let defaultBackgroundChecks = false
+    /// Kita's build: on — his watchlist news is the point
+    /// of the app. (The public build defaults this off.)
+    static let defaultBackgroundChecks = true
     /// Titles seeded onto the watchlist by name on first
     /// launch after the 1.6 update, resolved through the
     /// normal search flow — no hardcoded ids, so a seed
-    /// can never point at the wrong title. The public
-    /// build seeds nothing.
-    static let seedTitles: [String] = []
+    /// can never point at the wrong title. (The public
+    /// build seeds nothing.)
+    static let seedTitles: [String] = ["Clayface"]
 
     var client: BridgeClient {
         BridgeClient(baseURLString: bridgeURL, key: bridgeKey)
@@ -99,12 +102,13 @@ final class ScoutStore: ObservableObject {
         var myServices: [String] = []
         var region: String = "US"
         var recentlyViewed: [RecentEntry] = []
+        var recentSearches: [String] = []
 
         enum CodingKeys: String, CodingKey {
             case watchlist, watched, hits, seasonCache, popular, newly, bridgeURL, bridgeKey
             case backgroundChecks, backgroundBaselineDone
             case backgroundChecksDefaulted, seededTitlesDone
-            case myServices, region, recentlyViewed
+            case myServices, region, recentlyViewed, recentSearches
         }
 
         init() {}
@@ -126,6 +130,7 @@ final class ScoutStore: ObservableObject {
             myServices = try c.decodeIfPresent([String].self, forKey: .myServices) ?? []
             region = try c.decodeIfPresent(String.self, forKey: .region) ?? "US"
             recentlyViewed = try c.decodeIfPresent([RecentEntry].self, forKey: .recentlyViewed) ?? []
+            recentSearches = try c.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
         }
     }
 
@@ -166,6 +171,7 @@ final class ScoutStore: ObservableObject {
         myServices = snap.myServices
         region = snap.region
         recentlyViewed = snap.recentlyViewed
+        recentSearches = snap.recentSearches
     }
 
     // MARK: - Saving (coalesced, 1.9)
@@ -211,6 +217,7 @@ final class ScoutStore: ObservableObject {
         snap.myServices = myServices
         snap.region = region
         snap.recentlyViewed = recentlyViewed
+        snap.recentSearches = recentSearches
         return snap
     }
 
@@ -341,6 +348,24 @@ final class ScoutStore: ObservableObject {
     /// newest first, one entry per title. 1.7 kept the
     /// last 20; 1.8 keeps the full history, capped at
     /// 500 so the snapshot file stays a sane size.
+    /// Remember a search he ran (2.1): newest first,
+    /// de-duplicated case-insensitively, capped at 10.
+    func noteSearch(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        recentSearches.removeAll { $0.lowercased() == trimmed.lowercased() }
+        recentSearches.insert(trimmed, at: 0)
+        if recentSearches.count > 10 {
+            recentSearches = Array(recentSearches.prefix(10))
+        }
+        save()
+    }
+
+    func clearRecentSearches() {
+        recentSearches = []
+        save()
+    }
+
     private func recordRecent(_ verdict: TitleVerdict) {
         recentlyViewed.removeAll { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }
         recentlyViewed.insert(RecentEntry(
@@ -377,7 +402,7 @@ final class ScoutStore: ObservableObject {
         var allResolved = true
         for name in ScoutStore.seedTitles {
             do {
-                let results = try await client.search(query: name)
+                let results = try await client.search(query: name).results
                 guard let match = results.first(where: {
                     $0.title.caseInsensitiveCompare(name) == .orderedSame
                 }) ?? results.first else { continue }

@@ -22,6 +22,7 @@ struct BrowseView: View {
     @State private var page = 1
     @State private var totalPages = 1
     @State private var adItems: [BrowseAdItem] = []
+    @State private var adSortAlpha = false
     @State private var status = "Pick a category to start browsing."
     @State private var isLoading = false
     @State private var loadToken = 0
@@ -30,6 +31,12 @@ struct BrowseView: View {
     private var currentGenres: [GenreItem] {
         typeSegment == 0 ? (genres?.movie ?? []) : (genres?.tv ?? [])
     }
+    private var shownAdItems: [BrowseAdItem] {
+        adSortAlpha
+            ? adItems.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            : adItems
+    }
+
     private var genreName: String? {
         currentGenres.first { $0.id == genreId }?.name
     }
@@ -64,6 +71,17 @@ struct BrowseView: View {
             .padding(.horizontal)
             .padding(.top, 4)
             .accessibilityLabel("All titles, or only titles with audio description")
+
+            if mode == 1 {
+                Picker("Sort order", selection: $adSortAlpha) {
+                    Text("Most popular").tag(false)
+                    Text("A to Z").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.top, 4)
+                .accessibilityLabel("Sort order: most popular, or A to Z")
+            }
 
             if mode == 0 {
                 Picker("Sort by", selection: $sort) {
@@ -120,7 +138,7 @@ struct BrowseView: View {
                     if adItems.isEmpty {
                         if !isLoading { Text(status).foregroundStyle(.secondary) }
                     } else {
-                        ForEach(adItems) { item in
+                        ForEach(shownAdItems) { item in
                             NavigationLink(value: item.ref) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title)

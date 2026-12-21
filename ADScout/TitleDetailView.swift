@@ -72,6 +72,12 @@ struct TitleDetailView: View {
     var body: some View {
         List {
             Section {
+                // The loading and failure lines live INSIDE
+                // the heading element (2.1): as separate rows
+                // they appeared and vanished mid-load, and
+                // every row that swaps while VoiceOver is
+                // landing is a chance for focus to fall off
+                // the page. One element, updating in place.
                 VStack(alignment: .leading, spacing: 4) {
                     Text(ref.title)
                         .font(.title3)
@@ -79,23 +85,21 @@ struct TitleDetailView: View {
                     Text(headerLine)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    if isLoading {
+                        Text("Checking audio description sources…")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else if loadFailed {
+                        Text(verdict == nil
+                             ? "Couldn't reach the bridge just now."
+                             : "Showing last known answers — the bridge couldn't be reached just now.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(ref.title), \(headerLine).")
+                .accessibilityLabel(headingLabel)
                 .accessibilityFocused($focus, equals: .heading)
-                if isLoading {
-                    HStack {
-                        ProgressView()
-                        Text("Checking…")
-                    }
-                    .accessibilityLabel("Checking audio description sources")
-                } else if loadFailed {
-                    Text(verdict == nil
-                         ? "Couldn't reach the bridge just now."
-                         : "Showing last known answers — the bridge couldn't be reached just now.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
             }
 
             // Keep track sits directly under the header
@@ -257,27 +261,32 @@ struct TitleDetailView: View {
             // fetch, and the fetch no longer moves focus
             // when it lands (reload announces the verdict
             // instead).
-            // Land focus on the heading only AFTER the push
-            // transition settles (2.0). Setting it on the
-            // first frame, mid-transition, could strand
-            // VoiceOver back on the list screen: the page
-            // had pushed, but VoiceOver never arrived — the
-            // tap looked like it did nothing until Back was
-            // pressed and the title opened again.
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 450_000_000)
-                focus = .heading
-            }
-            await reload()
+            // Land focus on the heading once the push
+            // transition has settled (2.0) — and land it
+            // AGAIN whenever the page restructures under
+            // it (2.1). The bridge logs showed the page and
+            // its verdict loading fine while VoiceOver
+            // never arrived: on a cold open the verdict
+            // swaps whole sections in a second or two after
+            // the push (Audio Vault groups, the Stremio
+            // button, season rows), and that rebuild is
+            // what threw focus off the page. A cached open
+            // changes nothing, so the second landing simply
+            // never fires there.
+            landFocusOnHeading()
+            let changed = await reload()
+            if changed { landFocusOnHeading() }
             if ref.type == "tv" {
+                let hadSpecials = specialsFound
                 await probeSpecials()
+                if specialsFound != hadSpecials { landFocusOnHeading() }
             }
         }
         // Changing the region in Settings re-asks the
         // bridge, so the Watch-in section matches the
         // region it names (1.7).
         .onChange(of: store.region) { _, _ in
-            Task { await reload() }
+            Task { _ = await reload() }
         }
     }
 
@@ -587,6 +596,31 @@ struct TitleDetailView: View {
         return ref.typeLabel
     }
 
+    /// The heading's spoken form, including the load state
+    /// folded into it (2.1).
+    private var headingLabel: String {
+        var label = "\(ref.title), \(headerLine)."
+        if isLoading {
+            label += " Checking audio description sources."
+        } else if loadFailed {
+            label += verdict == nil
+                ? " Couldn't reach the bridge just now."
+                : " Showing last known answers — the bridge couldn't be reached just now."
+        }
+        return label
+    }
+
+    /// Land VoiceOver focus on the heading, after a short
+    /// settle delay. Called when the page appears, and
+    /// again whenever the page's content restructures
+    /// under it (2.1).
+    private func landFocusOnHeading() {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            focus = .heading
+        }
+    }
+
     private var adpText: String {
         guard let adp = verdict?.adp else {
             return isLoading ? "Checking…" : "Couldn't check the AD listings"
@@ -634,7 +668,9 @@ struct TitleDetailView: View {
         return formatter.string(from: date)
     }
 
-    private func reload() async {
+    /// Reloads the verdict; returns true when it changed
+    /// (the page restructured — the caller re-lands focus).
+    private func reload() async -> Bool {
         isLoading = true
         let hadVerdict = verdict != nil
         do {
@@ -644,16 +680,15 @@ struct TitleDetailView: View {
             loadFailed = false
             store.noteVerdict(fresh)
             if changed {
-                // The verdict arrived (or changed): say so,
-                // but leave focus where the appear landing
-                // put it. Moving focus to the verdict line
-                // when the fetch landed (the old F1 move)
-                // fought the push transition — the List was
-                // restructuring around the new sections at
-                // the same moment — and could strand
-                // VoiceOver focus back on the list screen.
+                // The verdict arrived (or changed): say so.
+                // Focus is re-landed by the caller (2.1) —
+                // the announcement alone left VoiceOver
+                // stranded whenever the section rebuild
+                // knocked it off the page.
                 Announce.post(adpText)
             }
+            isLoading = false
+            return changed
         } catch {
             loadFailed = true
             if !hadVerdict {
@@ -661,5 +696,6 @@ struct TitleDetailView: View {
             }
         }
         isLoading = false
+        return false
     }
 }

@@ -13,11 +13,19 @@ struct PopularView: View {
     /// whole list — lands on the new list's first row
     /// instead of dropping focus (F5).
     @AccessibilityFocusState private var focusedItem: Int?
+    /// A-to-Z ordering (2.1); off = the bridge's order
+    /// (popularity / most recent), as before.
+    @State private var sortAlpha = false
 
     private var movies: [PopularItem] { store.popularCache?.movies ?? [] }
     private var shows: [PopularItem] { store.popularCache?.shows ?? [] }
     private var hasContent: Bool { !movies.isEmpty || !shows.isEmpty }
-    private var currentItems: [PopularItem] { segment == 0 ? movies : shows }
+    private var currentItems: [PopularItem] {
+        let list = segment == 0 ? movies : shows
+        return sortAlpha
+            ? list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            : list
+    }
     private var currentType: String { segment == 0 ? "movie" : "tv" }
 
     var body: some View {
@@ -30,6 +38,15 @@ struct PopularView: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
             .accessibilityLabel("Popular titles: movies or shows")
+
+            Picker("Sort order", selection: $sortAlpha) {
+                Text("Bridge order").tag(false)
+                Text("A to Z").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.bottom, 8)
+            .accessibilityLabel("Sort order: bridge order, or A to Z")
 
             List {
                 if isLoading && !hasContent {

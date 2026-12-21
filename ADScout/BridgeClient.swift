@@ -57,12 +57,14 @@ struct BridgeClient {
         }
     }
 
-    func search(query: String) async throws -> [SearchResultItem] {
-        let response: SearchResponse = try await get(
+    func search(query: String, page: Int = 1) async throws -> SearchResponse {
+        return try await get(
             path: "/adscout/search",
-            queryItems: [URLQueryItem(name: "q", value: query)]
+            queryItems: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "page", value: String(page)),
+            ]
         )
-        return response.results
     }
 
     /// The region only steers the bridge's TMDB

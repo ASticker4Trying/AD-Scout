@@ -11,6 +11,12 @@ struct SearchView: View {
     /// 2 = shows. Applied on the phone — the bridge now
     /// returns up to 40 merged results.
     @State private var typeFilter = 0
+    /// Endless search (2.1): which bridge page is loaded,
+    /// whether deeper pages exist, and the in-flight guard
+    /// for page pulls (the first search uses isSearching).
+    @State private var searchPage = 1
+    @State private var hasMore = false
+    @State private var isLoadingMore = false
     /// Focus lands on the first result when a search
     /// completes (F4).
     @AccessibilityFocusState private var focusedResult: String?
@@ -57,6 +63,20 @@ struct SearchView: View {
                     if results.isEmpty {
                         Text(status)
                             .foregroundStyle(.secondary)
+                        if !isSearching && !store.recentSearches.isEmpty {
+                            Section("Recent searches") {
+                                ForEach(store.recentSearches, id: \.self) { recent in
+                                    Button(recent) {
+                                        query = recent
+                                        runSearch()
+                                    }
+                                    .accessibilityLabel("Search again for \(recent)")
+                                }
+                                Button("Clear recent searches", role: .destructive) {
+                                    store.clearRecentSearches()
+                                }
+                            }
+                        }
                     } else if filteredResults.isEmpty {
                         Text(typeFilter == 1 ? "No movies in these results." : "No shows in these results.")
                             .foregroundStyle(.secondary)
@@ -86,6 +106,19 @@ struct SearchView: View {
                             .accessibilityFocused($focusedResult, equals: item.id)
                             .titleRowQuickActions(ref: item.ref, store: store)
                             .titleRowSwipeActions(ref: item.ref, store: store)
+                        }
+                        if hasMore {
+                            Button("Load more results") { loadMore() }
+                                .disabled(isLoadingMore)
+                                .accessibilityLabel("Load more results")
+                                .onAppear { loadMore() }
+                        }
+                        if isLoadingMore {
+                            HStack {
+                                ProgressView()
+                                Text("Loading more…")
+                            }
+                            .accessibilityLabel("Loading more results")
                         }
                     }
                 }
@@ -154,10 +187,15 @@ struct SearchView: View {
         guard !trimmed.isEmpty, !isSearching else { return }
         isSearching = true
         status = "Searching…"
+        searchPage = 1
+        hasMore = false
         Task {
             do {
-                let found = try await store.client.search(query: trimmed)
+                let response = try await store.client.search(query: trimmed, page: 1)
+                let found = response.results
                 results = found
+                hasMore = response.more
+                if !found.isEmpty { store.noteSearch(trimmed) }
                 if found.isEmpty {
                     status = "No matches for “\(trimmed)”."
                     Announce.post("No matches for \(trimmed).")
@@ -175,6 +213,33 @@ struct SearchView: View {
                 Announce.post("Couldn't reach the bridge.")
             }
             isSearching = false
+        }
+    }
+
+    /// Pull the next page of this search (2.1): fired by
+    /// the Load more button and automatically when that
+    /// button scrolls into view, so swiping to the end of
+    /// the results just keeps going.
+    private func loadMore() {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard hasMore, !isSearching, !isLoadingMore, !trimmed.isEmpty else { return }
+        isLoadingMore = true
+        let next = searchPage + 1
+        Task {
+            do {
+                let response = try await store.client.search(query: trimmed, page: next)
+                let known = Set(results.map { $0.id })
+                let fresh = response.results.filter { !known.contains($0.id) }
+                results.append(contentsOf: fresh)
+                searchPage = next
+                hasMore = response.more
+                Announce.post(fresh.isEmpty
+                    ? "No more results."
+                    : "\(results.count) results now showing.")
+            } catch {
+                Announce.post("Couldn't load more results.")
+            }
+            isLoadingMore = false
         }
     }
 }
