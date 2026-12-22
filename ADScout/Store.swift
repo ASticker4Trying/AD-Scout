@@ -62,6 +62,9 @@ final class ScoutStore: ObservableObject {
     @Published var vaultDurations: [String: Double] = [:]
     /// Vault items downloaded onto the phone itself (2.2).
     @Published var vaultLocal: [VaultLocalItem] = []
+    /// Playback speed remembered per show (2.4), keyed
+    /// "movie-<tmdbId>" / "tv-<tmdbId>".
+    @Published var vaultRates: [String: Double] = [:]
 
     @Published var isChecking: Bool = false
     /// In-memory only: the launch check runs once per opening.
@@ -113,13 +116,14 @@ final class ScoutStore: ObservableObject {
         var recentSearches: [String] = []
         var vaultPositions: [String: Double] = [:]
         var vaultDurations: [String: Double] = [:]
+        var vaultRates: [String: Double] = [:]
         var vaultLocal: [VaultLocalItem] = []
 
         enum CodingKeys: String, CodingKey {
             case watchlist, watched, hits, seasonCache, popular, newly, bridgeURL, bridgeKey
             case backgroundChecks, backgroundBaselineDone
             case backgroundChecksDefaulted, seededTitlesDone
-            case myServices, region, recentlyViewed, recentSearches, vaultPositions, vaultLocal, vaultDurations
+            case myServices, region, recentlyViewed, recentSearches, vaultPositions, vaultLocal, vaultDurations, vaultRates
         }
 
         init() {}
@@ -144,6 +148,7 @@ final class ScoutStore: ObservableObject {
             recentSearches = try c.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
             vaultPositions = try c.decodeIfPresent([String: Double].self, forKey: .vaultPositions) ?? [:]
             vaultDurations = try c.decodeIfPresent([String: Double].self, forKey: .vaultDurations) ?? [:]
+            vaultRates = try c.decodeIfPresent([String: Double].self, forKey: .vaultRates) ?? [:]
             vaultLocal = try c.decodeIfPresent([VaultLocalItem].self, forKey: .vaultLocal) ?? []
         }
     }
@@ -187,6 +192,7 @@ final class ScoutStore: ObservableObject {
         recentlyViewed = snap.recentlyViewed
         recentSearches = snap.recentSearches
         vaultPositions = snap.vaultPositions
+        vaultRates = snap.vaultRates
         vaultDurations = snap.vaultDurations
         vaultLocal = snap.vaultLocal
     }
@@ -238,6 +244,7 @@ final class ScoutStore: ObservableObject {
         snap.vaultPositions = vaultPositions
         snap.vaultDurations = vaultDurations
         snap.vaultLocal = vaultLocal
+        snap.vaultRates = vaultRates
         return snap
     }
 
@@ -441,6 +448,17 @@ final class ScoutStore: ObservableObject {
 
     func vaultPosition(forKey key: String) -> Double {
         vaultPositions[key] ?? 0
+    }
+
+    /// Per-show playback speed (2.4).
+    func vaultRate(forKey key: String) -> Float? {
+        guard let value = vaultRates[key] else { return nil }
+        return Float(value)
+    }
+
+    func setVaultRate(_ rate: Float, forKey key: String) {
+        vaultRates[key] = Double(rate)
+        save()
     }
 
     func setVaultPosition(_ seconds: Double, forKey key: String) {

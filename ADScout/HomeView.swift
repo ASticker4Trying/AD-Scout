@@ -15,6 +15,8 @@ struct HomeView: View {
     /// so coming back from its title never moves the list.
     @State private var shownHits: [Hit] = []
     @State private var shownContinue: [ContinueItem] = []
+    @State private var pickedForYou: [RecommendationItem] = []
+    @State private var newEpisodeRows: [NewEpisodeRow] = []
     /// Where focus lands in "New for you" when he pops
     /// back from a hit's title page (1.9).
     @AccessibilityFocusState private var focusedHit: String?
@@ -167,12 +169,49 @@ struct HomeView: View {
                     }
                 }
 
+                if !newEpisodeRows.isEmpty {
+                    Section("New episodes") {
+                        ForEach(newEpisodeRows) { row in
+                            NavigationLink(value: row.ref) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.ref.title)
+                                        .font(.headline)
+                                    Text(row.line)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityLabel("\(row.ref.title). \(row.line).")
+                        }
+                    }
+                }
+
+                if !pickedForYou.isEmpty {
+                    Section("Picked for you") {
+                        ForEach(pickedForYou) { item in
+                            NavigationLink(value: item.ref) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .font(.headline)
+                                    Text(pickLine(item))
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityLabel("\(item.title). \(pickLine(item)).")
+                        }
+                    }
+                }
+
                 if !store.watchlist.isEmpty {
                     Section {
                         Text("Watching \(store.watchlist.count) \(store.watchlist.count == 1 ? "title" : "titles") for AD news.")
                             .foregroundStyle(.secondary)
                     }
                 }
+            }
+            .task {
+                await loadNetflixRows()
             }
             .navigationTitle("AD Scout")
             .navigationDestination(for: TitleRef.self) { ref in
@@ -220,6 +259,64 @@ struct HomeView: View {
     /// a hit cleared by opening its title stays listed for
     /// the rest of the session so the rows below it never
     /// jump.
+    private func pickLine(_ item: RecommendationItem) -> String {
+        var parts: [String] = []
+        if let year = item.year { parts.append(String(year)) }
+        parts.append(item.type == "tv" ? "Show" : "Movie")
+        if !item.services.isEmpty {
+            parts.append("Audio description on " + item.services.joined(separator: ", "))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The Netflix rows (2.4): "Picked for you" seeded by
+    /// what he has actually watched, and "New episodes"
+    /// for in-progress shows whose latest episode aired
+    /// in the last three weeks and isn't watched yet.
+    private func loadNetflixRows() async {
+        let excluded = Set(store.watched.map { "\($0.type)-\($0.tmdbId)" }
+                           + store.watchlist.map { "\($0.type)-\($0.tmdbId)" })
+        var seen = Set<String>()
+        var picks: [RecommendationItem] = []
+        for seed in store.watched.prefix(3) {
+            if let items = try? await store.client.recommendations(tmdbId: seed.tmdbId, type: seed.type) {
+                for item in items {
+                    let key = "\(item.type)-\(item.tmdbId)"
+                    if seen.insert(key).inserted && !excluded.contains(key) {
+                        picks.append(item)
+                    }
+                }
+            }
+        }
+        pickedForYou = Array(picks.prefix(10))
+
+        let inProgress = store.watched.filter { $0.type == "tv" && $0.hasAnyProgress }
+        guard !inProgress.isEmpty,
+              let updates = try? await store.client.showUpdates(ids: inProgress.map { $0.tmdbId })
+        else { return }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        let dayFmt = DateFormatter()
+        dayFmt.dateStyle = .medium
+        let cutoff = Calendar.current.date(byAdding: .day, value: -21, to: Date()) ?? Date()
+        var rows: [NewEpisodeRow] = []
+        for update in updates {
+            guard let entry = inProgress.first(where: { $0.tmdbId == update.tmdbId }),
+                  let season = update.lastSeason, let episode = update.lastEpisode,
+                  let dateText = update.lastAirDate, let aired = fmt.date(from: dateText),
+                  aired >= cutoff else { continue }
+            let progress = entry.seasonProgress.first(where: { $0.season == season })
+            let already = progress?.isWatched == true || (progress?.watchedEpisodes.contains(episode) ?? false)
+            if already { continue }
+            var line = "Season \(season), Episode \(episode)"
+            if let name = update.lastName, !name.isEmpty { line += ": \(name)" }
+            line += " — aired \(dayFmt.string(from: aired))"
+            rows.append(NewEpisodeRow(ref: entry.ref, line: line))
+        }
+        newEpisodeRows = rows
+    }
+
     private func refreshSnapshots() {
         let current = store.hits
         let currentIds = Set(current.map { $0.id })

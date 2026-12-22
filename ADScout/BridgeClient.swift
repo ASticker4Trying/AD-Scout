@@ -122,6 +122,23 @@ struct BridgeClient {
         return response.items
     }
 
+    /// AD-confirmed recommendations for a title (2.4).
+    func recommendations(tmdbId: Int, type: String) async throws -> [RecommendationItem] {
+        let response: RecommendationsResponse = try await get(
+            path: "/adscout/recommendations",
+            queryItems: [URLQueryItem(name: "tmdbId", value: String(tmdbId)),
+                         URLQueryItem(name: "type", value: type)])
+        return response.items
+    }
+
+    /// Latest aired / next episode per show (2.4).
+    func showUpdates(ids: [Int]) async throws -> [ShowUpdate] {
+        let response: ShowUpdatesResponse = try await get(
+            path: "/adscout/show-updates",
+            queryItems: [URLQueryItem(name: "ids", value: ids.map(String.init).joined(separator: ","))])
+        return response.shows
+    }
+
     func vaultJobs() async throws -> [VaultJob] {
         let response: VaultJobsResponse = try await get(path: "/adscout/vault-jobs", queryItems: [])
         return response.jobs

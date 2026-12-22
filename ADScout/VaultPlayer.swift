@@ -25,6 +25,10 @@ struct VaultPlayable: Identifiable {
     var season: Int?
     var episodeNumber: Int = 1
     var seasonEpisodeCount: Int = 1
+    /// Store key for this title's remembered speed (2.4).
+    var rateKey: String? {
+        tmdbId > 0 ? "\(mediaType)-\(tmdbId)" : nil
+    }
     var id: String { positionKey }
 }
 
@@ -47,6 +51,12 @@ final class VaultPlayer: ObservableObject {
     /// destination is registered once per stack root and
     /// bound to this flag (2.2.1).
     @Published var showPlayer = false
+    /// Binge countdown (2.4): seconds until the next
+    /// episode auto-starts, and its name. Nil = no
+    /// countdown running.
+    @Published var autoAdvanceIn: Int?
+    @Published var nextUpName: String?
+    private var countdownTask: Task<Void, Never>?
 
     weak var store: ScoutStore?
 
@@ -78,6 +88,11 @@ final class VaultPlayer: ObservableObject {
 
     private func startCurrent() {
         guard let playable = current else { return }
+        cancelAutoAdvance()
+        // This show's remembered speed (2.4).
+        if let key = playable.rateKey, let saved = store?.vaultRate(forKey: key) {
+            rate = saved
+        }
         // A local episode whose file isn't there (deleted
         // under us, a half-finished unpack) must say so —
         // not hand AVPlayer a dead URL (2.2.1).
@@ -186,8 +201,7 @@ final class VaultPlayer: ObservableObject {
         }
         markCurrentWatched()
         if hasNext {
-            index += 1
-            startCurrent()
+            beginAutoAdvance()
         } else {
             isPlaying = false
             updateNowPlaying()
@@ -195,7 +209,49 @@ final class VaultPlayer: ObservableObject {
         }
     }
 
+    /// Netflix-style beat between episodes (2.4): five
+    /// seconds, announced, cancellable from the player
+    /// screen, the remote, or any seek.
+    private func beginAutoAdvance() {
+        guard hasNext else { return }
+        nextUpName = queue[index + 1].episodeName
+        isPlaying = false
+        autoAdvanceIn = 5
+        updateNowPlaying()
+        Announce.post("Finished. Next episode, \(nextUpName ?? ""), in 5 seconds.")
+        countdownTask = Task { @MainActor in
+            var left = 5
+            while left > 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                left -= 1
+                autoAdvanceIn = left > 0 ? left : nil
+            }
+            if Task.isCancelled { return }
+            advanceToNext()
+        }
+    }
+
+    func cancelAutoAdvance() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        autoAdvanceIn = nil
+        nextUpName = nil
+    }
+
+    private func advanceToNext() {
+        autoAdvanceIn = nil
+        nextUpName = nil
+        index += 1
+        startCurrent()
+    }
+
     func toggle() {
+        if autoAdvanceIn != nil {
+            cancelAutoAdvance()
+            advanceToNext()
+            return
+        }
         guard let av = player else { return }
         if isPlaying {
             av.pause()
@@ -209,6 +265,7 @@ final class VaultPlayer: ObservableObject {
     }
 
     func skip(by seconds: Double) {
+        cancelAutoAdvance()
         guard let av = player else { return }
         let target = max(0, position + seconds)
         av.seek(to: CMTime(seconds: target, preferredTimescale: 600))
@@ -217,6 +274,7 @@ final class VaultPlayer: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        cancelAutoAdvance()
         guard let av = player else { return }
         av.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
         position = seconds
@@ -224,6 +282,11 @@ final class VaultPlayer: ObservableObject {
     }
 
     func playNext() {
+        if autoAdvanceIn != nil {
+            cancelAutoAdvance()
+            advanceToNext()
+            return
+        }
         guard hasNext else {
             AppLog.post("next ignored: at end of queue", store: store)
             return
@@ -255,10 +318,15 @@ final class VaultPlayer: ObservableObject {
     func setRate(_ newRate: Float) {
         rate = newRate
         if isPlaying { player?.rate = newRate }
+        // Remember it for this show (2.4).
+        if let key = current?.rateKey {
+            store?.setVaultRate(newRate, forKey: key)
+        }
         updateNowPlaying()
     }
 
     func stop() {
+        cancelAutoAdvance()
         savePosition()
         teardownItem()
         player = nil
@@ -408,6 +476,13 @@ struct VaultNowPlayingView: View {
                             step: min(30, player.duration / 4)
                         )
                         .accessibilityLabel("Position")
+                    }
+                }
+                if let seconds = player.autoAdvanceIn {
+                    Section {
+                        Text("Next episode in \(seconds) \(seconds == 1 ? "second" : "seconds"): \(player.nextUpName ?? "")")
+                        Button("Play it now") { player.playNext() }
+                        Button("Cancel autoplay") { player.cancelAutoAdvance() }
                     }
                 }
                 Section {

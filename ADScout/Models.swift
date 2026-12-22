@@ -617,6 +617,50 @@ struct WatchedEntry: Codable, Identifiable, Equatable {
     }
 }
 
+/// One AD-confirmed recommendation (2.4), from the
+/// bridge's TMDB recommendations+similar, ADP-checked.
+/// Used by "More like this" (title pages) and "Picked
+/// for you" (Home).
+struct RecommendationItem: Codable, Identifiable, Equatable {
+    var tmdbId: Int
+    var type: String
+    var title: String
+    var year: Int?
+    var services: [String] = []
+    var id: String { "\(type)-\(tmdbId)" }
+    var ref: TitleRef { TitleRef(tmdbId: tmdbId, type: type, title: title, year: year) }
+}
+
+struct RecommendationsResponse: Codable {
+    var items: [RecommendationItem] = []
+}
+
+/// TMDB's latest aired / next announced episode for a
+/// show (2.4), for Home's New episodes row.
+struct ShowUpdate: Codable, Identifiable {
+    var tmdbId: Int
+    var status: String?
+    var lastSeason: Int?
+    var lastEpisode: Int?
+    var lastName: String?
+    var lastAirDate: String?
+    var nextSeason: Int?
+    var nextEpisode: Int?
+    var nextAirDate: String?
+    var id: Int { tmdbId }
+}
+
+struct ShowUpdatesResponse: Codable {
+    var shows: [ShowUpdate] = []
+}
+
+/// One "new episode is out" row on Home (2.4).
+struct NewEpisodeRow: Identifiable {
+    var ref: TitleRef
+    var line: String
+    var id: String { ref.id + "|" + line }
+}
+
 /// One "keep watching" row on Home: the next episode he
 /// hasn't seen in a show he has started.
 struct ContinueItem: Identifiable {

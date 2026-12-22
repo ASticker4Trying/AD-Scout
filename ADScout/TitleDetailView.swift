@@ -22,6 +22,7 @@ struct TitleDetailView: View {
     @State private var specialsFound = false
     /// This title's vault items already on the PC (2.2).
     @State private var pcVaultItems: [VaultLibraryItem] = []
+    @State private var recommendations: [RecommendationItem] = []
 
     /// Where VoiceOver focus lands: on the heading when
     /// the page appears (1.9 — the heading is built from
@@ -204,6 +205,7 @@ struct TitleDetailView: View {
             vaultSections
 
             downloadedVaultSections
+            moreLikeThisSection
 
             Section("Your Stremio") {
                 Text(stremioText)
@@ -242,6 +244,9 @@ struct TitleDetailView: View {
                     }
                 }
             }
+        }
+        .task(id: ref.id) {
+            recommendations = (try? await store.client.recommendations(tmdbId: ref.tmdbId, type: ref.type)) ?? []
         }
         .navigationTitle(ref.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -534,6 +539,39 @@ struct TitleDetailView: View {
         guard let season else { return false }
         let episode = VaultQueueBuilder.episodeNumber(name: episodeName, fallback: index + 1)
         return store.isVaultEpisodeWatched(tmdbId: tmdbId, type: type, season: season, episode: episode)
+    }
+
+    /// "More like this" (2.4): AD-confirmed
+    /// recommendations from the bridge, tappable
+    /// straight to their own title pages.
+    @ViewBuilder
+    private var moreLikeThisSection: some View {
+        if !recommendations.isEmpty {
+            Section("More like this") {
+                ForEach(recommendations) { item in
+                    NavigationLink(value: item.ref) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.headline)
+                            Text(recommendationLine(item))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel("\(item.title). \(recommendationLine(item)).")
+                }
+            }
+        }
+    }
+
+    private func recommendationLine(_ item: RecommendationItem) -> String {
+        var parts: [String] = []
+        if let year = item.year { parts.append(String(year)) }
+        parts.append(item.type == "tv" ? "Show" : "Movie")
+        if !item.services.isEmpty {
+            parts.append("Audio description on " + item.services.joined(separator: ", "))
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// Splits the bridge's version list into seasons,
