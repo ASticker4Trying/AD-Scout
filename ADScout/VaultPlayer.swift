@@ -57,8 +57,112 @@ final class VaultPlayer: ObservableObject {
     @Published var autoAdvanceIn: Int?
     @Published var nextUpName: String?
     private var countdownTask: Task<Void, Never>?
+    /// Sleep timer (2.5): a deadline for the timed
+    /// mode, or the end-of-episode flag.
+    @Published var sleepTimerEndsAt: Date?
+    @Published var sleepAtEpisodeEnd = false
+    private var sleepTask: Task<Void, Never>?
+    private var wasInterrupted = false
 
     weak var store: ScoutStore?
+
+    init() {
+        installSessionObservers()
+    }
+
+    /// Calls, Siri, and headphones (2.5): when an
+    /// interruption begins, AVPlayer pauses itself but
+    /// our isPlaying flag used to keep saying "playing";
+    /// and pulling AirPods out used to leave playback
+    /// running through the speaker. Both are handled
+    /// here now.
+    private func installSessionObservers() {
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            Task { @MainActor in
+                guard let self else { return }
+                switch type {
+                case .began:
+                    if self.isPlaying {
+                        self.wasInterrupted = true
+                        self.isPlaying = false
+                        self.savePosition()
+                        self.updateNowPlaying()
+                    }
+                case .ended:
+                    let shouldResume = optionsRaw & AVAudioSession.InterruptionOptions.shouldResume.rawValue != 0
+                    if self.wasInterrupted && shouldResume {
+                        self.player?.rate = self.rate
+                        self.isPlaying = true
+                        self.updateNowPlaying()
+                    }
+                    self.wasInterrupted = false
+                @unknown default:
+                    break
+                }
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+            Task { @MainActor in
+                guard let self, self.isPlaying else { return }
+                self.player?.pause()
+                self.isPlaying = false
+                self.savePosition()
+                self.updateNowPlaying()
+                Announce.post("Paused — your headphones disconnected.")
+            }
+        }
+    }
+
+    // MARK: - Sleep timer
+
+    func setSleepTimer(minutes: Int) {
+        sleepTask?.cancel()
+        sleepAtEpisodeEnd = false
+        sleepTimerEndsAt = Date().addingTimeInterval(Double(minutes) * 60)
+        Announce.post("Sleep timer set: playback stops in \(minutes) minutes.")
+        sleepTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
+            if Task.isCancelled { return }
+            sleepTimerEndsAt = nil
+            player?.pause()
+            isPlaying = false
+            savePosition()
+            updateNowPlaying()
+            Announce.post("Sleep timer. Playback stopped.")
+        }
+    }
+
+    func setSleepTimerEndOfEpisode() {
+        sleepTask?.cancel()
+        sleepTimerEndsAt = nil
+        sleepAtEpisodeEnd = true
+        Announce.post("Sleep timer set: playback stops at the end of this episode.")
+    }
+
+    func cancelSleepTimer() {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepTimerEndsAt = nil
+        sleepAtEpisodeEnd = false
+    }
+
+    var sleepTimerLabel: String? {
+        if sleepAtEpisodeEnd { return "Sleep timer: stops at the end of this episode" }
+        if let ends = sleepTimerEndsAt {
+            let mins = max(1, Int(ends.timeIntervalSinceNow / 60))
+            return "Sleep timer: about \(mins) \(mins == 1 ? "minute" : "minutes") left"
+        }
+        return nil
+    }
 
     private var player: AVPlayer?
     private var timeObserver: Any?
@@ -86,13 +190,46 @@ final class VaultPlayer: ObservableObject {
         startCurrent()
     }
 
-    private func startCurrent() {
+    /// Relaunch restore (2.5): rebuild the saved queue
+    /// and load its episode PAUSED — the mini-player
+    /// shows it, and he presses play when he wants it.
+    func restoreFromStore() {
+        guard current == nil,
+              let session = store?.vaultSession,
+              !session.items.isEmpty else { return }
+        let playables = session.items.compactMap { $0.playable }
+        guard playables.count == session.items.count,
+              session.index < playables.count else { return }
+        queue = playables
+        index = session.index
+        startCurrent(autoplay: false)
+        AppLog.post("session restored: \(playables.count) episodes at \(index + 1)", store: store)
+    }
+
+    /// Queue jump from the Now Playing queue list
+    /// (2.5): navigation, not completion — no watched
+    /// marking, unlike the Next Episode button.
+    func jump(to newIndex: Int) {
+        guard queue.indices.contains(newIndex), newIndex != index else { return }
+        cancelAutoAdvance()
+        savePosition()
+        index = newIndex
+        startCurrent()
+    }
+
+    private func startCurrent(autoplay: Bool = true) {
         guard let playable = current else { return }
         cancelAutoAdvance()
-        // This show's remembered speed (2.4).
+        // This show's remembered speed (2.4), else
+        // his default speed (2.5).
         if let key = playable.rateKey, let saved = store?.vaultRate(forKey: key) {
             rate = saved
+        } else {
+            rate = Float(store?.defaultRate ?? 1.0)
         }
+        // Remember the session so a relaunch restores
+        // it paused (2.5).
+        store?.setVaultSession(VaultSession(items: queue.map { VaultSessionItem($0) }, index: index))
         // A local episode whose file isn't there (deleted
         // under us, a half-finished unpack) must say so —
         // not hand AVPlayer a dead URL (2.2.1).
@@ -169,10 +306,15 @@ final class VaultPlayer: ObservableObject {
             Task { @MainActor in self?.itemEnded() }
         }
         installRemoteCommands()
-        av.rate = rate
-        isPlaying = true
+        if autoplay {
+            av.rate = rate
+            isPlaying = true
+            Announce.post("Playing \(playable.episodeName).")
+        } else {
+            av.pause()
+            isPlaying = false
+        }
         updateNowPlaying()
-        Announce.post("Playing \(playable.episodeName).")
         AppLog.post("play \(playable.positionKey) from \(playable.url.isFileURL ? "file" : "stream")", store: store)
     }
 
@@ -200,7 +342,12 @@ final class VaultPlayer: ObservableObject {
             store?.setVaultPosition(duration, forKey: key)
         }
         markCurrentWatched()
-        if hasNext {
+        if sleepAtEpisodeEnd {
+            sleepAtEpisodeEnd = false
+            isPlaying = false
+            updateNowPlaying()
+            Announce.post("End of the episode. Sleep timer stopped playback.")
+        } else if hasNext {
             beginAutoAdvance()
         } else {
             isPlaying = false
@@ -214,13 +361,18 @@ final class VaultPlayer: ObservableObject {
     /// screen, the remote, or any seek.
     private func beginAutoAdvance() {
         guard hasNext else { return }
+        let seconds = store?.countdownSeconds ?? 5
+        if seconds <= 0 {
+            advanceToNext()
+            return
+        }
         nextUpName = queue[index + 1].episodeName
         isPlaying = false
-        autoAdvanceIn = 5
+        autoAdvanceIn = seconds
         updateNowPlaying()
-        Announce.post("Finished. Next episode, \(nextUpName ?? ""), in 5 seconds.")
+        Announce.post("Finished. Next episode, \(nextUpName ?? ""), in \(seconds) seconds.")
         countdownTask = Task { @MainActor in
-            var left = 5
+            var left = seconds
             while left > 0 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 if Task.isCancelled { return }
@@ -327,6 +479,8 @@ final class VaultPlayer: ObservableObject {
 
     func stop() {
         cancelAutoAdvance()
+        cancelSleepTimer()
+        store?.setVaultSession(nil)
         savePosition()
         teardownItem()
         player = nil
@@ -395,27 +549,27 @@ final class VaultPlayer: ObservableObject {
         center.nextTrackCommand.isEnabled = true
         center.nextTrackCommand.addTarget { [weak self] _ in
             AppLog.post("remote next (skip forward)", store: self?.store)
-            Task { @MainActor in self?.skip(by: 30) }
+            Task { @MainActor in self?.skip(by: Double(self?.store?.skipSeconds ?? 30)) }
             return .success
         }
         center.previousTrackCommand.isEnabled = true
         center.previousTrackCommand.addTarget { [weak self] _ in
             AppLog.post("remote previous (skip back)", store: self?.store)
-            Task { @MainActor in self?.skip(by: -30) }
+            Task { @MainActor in self?.skip(by: -Double(self?.store?.skipSeconds ?? 30)) }
             return .success
         }
         center.skipForwardCommand.isEnabled = true
         center.skipForwardCommand.preferredIntervals = [30]
         center.skipForwardCommand.addTarget { [weak self] _ in
             AppLog.post("remote skip forward", store: self?.store)
-            Task { @MainActor in self?.skip(by: 30) }
+            Task { @MainActor in self?.skip(by: Double(self?.store?.skipSeconds ?? 30)) }
             return .success
         }
         center.skipBackwardCommand.isEnabled = true
         center.skipBackwardCommand.preferredIntervals = [30]
         center.skipBackwardCommand.addTarget { [weak self] _ in
             AppLog.post("remote skip back", store: self?.store)
-            Task { @MainActor in self?.skip(by: -30) }
+            Task { @MainActor in self?.skip(by: -Double(self?.store?.skipSeconds ?? 30)) }
             return .success
         }
         center.changePlaybackPositionCommand.isEnabled = true
@@ -446,6 +600,7 @@ final class VaultPlayer: ObservableObject {
 /// adjust in 30-second steps, speed, and next-episode.
 struct VaultNowPlayingView: View {
     @EnvironmentObject private var player: VaultPlayer
+    @EnvironmentObject private var store: ScoutStore
 
     var body: some View {
         List {
@@ -487,9 +642,9 @@ struct VaultNowPlayingView: View {
                 }
                 Section {
                     Button {
-                        player.skip(by: -30)
+                        player.skip(by: -Double(store.skipSeconds))
                     } label: {
-                        Label("Back 30 seconds", systemImage: "gobackward.30")
+                        Label("Back \(store.skipSeconds) seconds", systemImage: "gobackward.30")
                     }
                     Button {
                         player.toggle()
@@ -498,15 +653,63 @@ struct VaultNowPlayingView: View {
                               systemImage: player.isPlaying ? "pause.fill" : "play.fill")
                     }
                     Button {
-                        player.skip(by: 30)
+                        player.skip(by: Double(store.skipSeconds))
                     } label: {
-                        Label("Forward 30 seconds", systemImage: "goforward.30")
+                        Label("Forward \(store.skipSeconds) seconds", systemImage: "goforward.30")
+                    }
+                    if player.index > 0 {
+                        Button {
+                            player.playPrevious()
+                        } label: {
+                            Label("Previous episode", systemImage: "backward.end.fill")
+                        }
                     }
                     if player.hasNext {
                         Button {
                             player.playNext()
                         } label: {
                             Label("Next episode", systemImage: "forward.end.fill")
+                        }
+                    }
+                }
+
+                Section("Sleep timer") {
+                    if let label = player.sleepTimerLabel {
+                        Text(label)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(label)
+                    }
+                    Picker("Sleep timer", selection: sleepSelection) {
+                        Text("Off").tag("off")
+                        Text("10 minutes").tag("10")
+                        Text("20 minutes").tag("20")
+                        Text("30 minutes").tag("30")
+                        Text("45 minutes").tag("45")
+                        Text("60 minutes").tag("60")
+                        Text("End of this episode").tag("end")
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityLabel("Sleep timer")
+                }
+
+                if player.queue.count > 1 {
+                    Section("Episodes") {
+                        ForEach(Array(player.queue.enumerated()), id: \.offset) { ix, ep in
+                            Button {
+                                player.jump(to: ix)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ep.episodeName)
+                                    if ix == player.index {
+                                        Text("Now playing")
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .accessibilityLabel(ix == player.index
+                                ? "\(ep.episodeName), now playing."
+                                : "Play \(ep.episodeName).")
                         }
                     }
                 }
@@ -534,6 +737,35 @@ struct VaultNowPlayingView: View {
         }
         .navigationTitle("Now playing")
         .navigationBarTitleDisplayMode(.inline)
+        .accessibilityAction(.magicTap) {
+            player.toggle()
+        }
+    }
+
+    /// The sleep picker's selection, derived from the
+    /// player's timer state (2.5).
+    private var sleepSelection: Binding<String> {
+        Binding(
+            get: {
+                if player.sleepAtEpisodeEnd { return "end" }
+                if let ends = player.sleepTimerEndsAt {
+                    let mins = ends.timeIntervalSinceNow / 60
+                    for option in [10, 20, 30, 45, 60] where Double(option) >= mins {
+                        return String(option)
+                    }
+                    return "60"
+                }
+                return "off"
+            },
+            set: { choice in
+                switch choice {
+                case "off": player.cancelSleepTimer()
+                case "end": player.setSleepTimerEndOfEpisode()
+                default:
+                    if let minutes = Int(choice) { player.setSleepTimer(minutes: minutes) }
+                }
+            }
+        )
     }
 
     private var positionText: String {

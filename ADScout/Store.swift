@@ -65,6 +65,19 @@ final class ScoutStore: ObservableObject {
     /// Playback speed remembered per show (2.4), keyed
     /// "movie-<tmdbId>" / "tv-<tmdbId>".
     @Published var vaultRates: [String: Double] = [:]
+    /// Playback defaults (2.5): the speed a title with
+    /// no remembered speed starts at, the remote/skip
+    /// interval in seconds, and the binge countdown
+    /// length (0 = advance immediately).
+    @Published var defaultRate: Double = 1.0
+    @Published var skipSeconds: Int = 30
+    @Published var countdownSeconds: Int = 5
+    /// The player's last queue (2.5), restored paused
+    /// on relaunch. Nil = nothing to restore.
+    @Published var vaultSession: VaultSession?
+    /// Set when load() had to fall back to the rolling
+    /// backup (2.5) — surfaced once on Home.
+    @Published var didRecoverFromBackup = false
 
     @Published var isChecking: Bool = false
     /// In-memory only: the launch check runs once per opening.
@@ -118,12 +131,17 @@ final class ScoutStore: ObservableObject {
         var vaultDurations: [String: Double] = [:]
         var vaultRates: [String: Double] = [:]
         var vaultLocal: [VaultLocalItem] = []
+        var defaultRate: Double = 1.0
+        var skipSeconds: Int = 30
+        var countdownSeconds: Int = 5
+        var vaultSession: VaultSession?
 
         enum CodingKeys: String, CodingKey {
             case watchlist, watched, hits, seasonCache, popular, newly, bridgeURL, bridgeKey
             case backgroundChecks, backgroundBaselineDone
             case backgroundChecksDefaulted, seededTitlesDone
             case myServices, region, recentlyViewed, recentSearches, vaultPositions, vaultLocal, vaultDurations, vaultRates
+            case defaultRate, skipSeconds, countdownSeconds, vaultSession
         }
 
         init() {}
@@ -149,6 +167,10 @@ final class ScoutStore: ObservableObject {
             vaultPositions = try c.decodeIfPresent([String: Double].self, forKey: .vaultPositions) ?? [:]
             vaultDurations = try c.decodeIfPresent([String: Double].self, forKey: .vaultDurations) ?? [:]
             vaultRates = try c.decodeIfPresent([String: Double].self, forKey: .vaultRates) ?? [:]
+            defaultRate = try c.decodeIfPresent(Double.self, forKey: .defaultRate) ?? 1.0
+            skipSeconds = try c.decodeIfPresent(Int.self, forKey: .skipSeconds) ?? 30
+            countdownSeconds = try c.decodeIfPresent(Int.self, forKey: .countdownSeconds) ?? 5
+            vaultSession = try c.decodeIfPresent(VaultSession.self, forKey: .vaultSession)
             vaultLocal = try c.decodeIfPresent([VaultLocalItem].self, forKey: .vaultLocal) ?? []
         }
     }
@@ -156,6 +178,14 @@ final class ScoutStore: ObservableObject {
     private var fileURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("adscout.json")
+    }
+
+    /// The rolling backup (2.5): every write first
+    /// copies the current file here, so a corrupt main
+    /// file costs at most one save's worth of changes.
+    private var backupURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("adscout-backup.json")
     }
 
     init() {
@@ -173,8 +203,21 @@ final class ScoutStore: ObservableObject {
     }
 
     func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
+        var snap = (try? Data(contentsOf: fileURL))
+            .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        if snap == nil {
+            // Main file unreadable — fall back to the
+            // rolling backup instead of starting empty
+            // (2.5).
+            snap = (try? Data(contentsOf: backupURL))
+                .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+            if snap != nil { didRecoverFromBackup = true }
+        }
+        guard let snap else { return }
+        applySnapshot(snap)
+    }
+
+    private func applySnapshot(_ snap: Snapshot) {
         watchlist = snap.watchlist
         watched = snap.watched
         hits = snap.hits
@@ -195,6 +238,45 @@ final class ScoutStore: ObservableObject {
         vaultRates = snap.vaultRates
         vaultDurations = snap.vaultDurations
         vaultLocal = snap.vaultLocal
+        defaultRate = snap.defaultRate
+        skipSeconds = snap.skipSeconds
+        countdownSeconds = snap.countdownSeconds
+        vaultSession = snap.vaultSession
+    }
+
+    // MARK: - Data safety (2.5)
+
+    /// Import a previously exported adscout.json:
+    /// replaces all lists and settings with the file's.
+    /// Returns false when the file isn't one of ours.
+    func importData(_ data: Data) -> Bool {
+        guard let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return false }
+        applySnapshot(snap)
+        save()
+        return true
+    }
+
+    /// The data file itself, for the Settings share
+    /// link. Settings flushes pending saves when it
+    /// appears, so the shared copy is current.
+    var dataFileURL: URL { fileURL }
+
+    /// Drop saved positions/durations for episodes that
+    /// no longer exist (deleted, or gone from the PC
+    /// library), so the store file doesn't grow forever.
+    func pruneVaultPositions(validKeys: Set<String>) {
+        let p = vaultPositions.filter { validKeys.contains($0.key) }
+        let d = vaultDurations.filter { validKeys.contains($0.key) }
+        if p.count != vaultPositions.count || d.count != vaultDurations.count {
+            vaultPositions = p
+            vaultDurations = d
+            save()
+        }
+    }
+
+    func setVaultSession(_ session: VaultSession?) {
+        vaultSession = session
+        save()
     }
 
     // MARK: - Saving (coalesced, 1.9)
@@ -245,6 +327,10 @@ final class ScoutStore: ObservableObject {
         snap.vaultDurations = vaultDurations
         snap.vaultLocal = vaultLocal
         snap.vaultRates = vaultRates
+        snap.defaultRate = defaultRate
+        snap.skipSeconds = skipSeconds
+        snap.countdownSeconds = countdownSeconds
+        snap.vaultSession = vaultSession
         return snap
     }
 
@@ -282,6 +368,12 @@ final class ScoutStore: ObservableObject {
 
     private func writeSnapshot(_ snap: Snapshot) {
         if let data = try? JSONEncoder().encode(snap) {
+            // Keep the previous good file as the backup
+            // before replacing it (2.5).
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                try? FileManager.default.removeItem(at: backupURL)
+                try? FileManager.default.copyItem(at: fileURL, to: backupURL)
+            }
             try? data.write(to: fileURL, options: .atomic)
         }
     }

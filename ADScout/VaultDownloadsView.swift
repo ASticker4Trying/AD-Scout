@@ -77,9 +77,13 @@ enum VaultQueueBuilder {
 struct VaultDownloadsView: View {
     @EnvironmentObject private var store: ScoutStore
     @EnvironmentObject private var player: VaultPlayer
+    @EnvironmentObject private var downloads: VaultDownloadCenter
     @State private var pcItems: [VaultLibraryItem] = []
     @State private var jobs: [VaultJob] = []
     @State private var pcReached = false
+    @State private var pcFailed = false
+    @State private var libraryQuery = ""
+    @State private var retryJob: VaultJob?
     @State private var localToDelete: VaultLocalItem?
     @State private var pcToDelete: VaultLibraryItem?
 
@@ -94,13 +98,31 @@ struct VaultDownloadsView: View {
                 }
             }
 
+            if !downloads.active.isEmpty {
+                Section("Downloading to this iPhone") {
+                    ForEach(downloads.active) { entry in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.displayTitle)
+                            Text(phoneDownloadText(entry))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            if entry.state == "failed" {
+                                Button("Dismiss") { downloads.dismiss(entry) }
+                                    .font(.footnote)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+
             Section("On this iPhone") {
                 if store.vaultLocal.isEmpty {
                     Text("Nothing saved here yet. Open a title's Audio Vault page and download a season to this iPhone.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(store.vaultLocal) { item in
-                    itemHeader(item.title, season: item.season, label: item.label)
+                ForEach(filteredLocal) { item in
+                    itemHeader(item.title, season: item.season, label: item.label, sizeText: localSizeText(item))
                     ForEach(Array(item.episodes.enumerated()), id: \.element.id) { ix, ep in
                         let state = watchedState(item: (item.title, item.type, item.season, item.tmdbId),
                                                  episodeName: ep.name, fallback: ix + 1,
@@ -130,13 +152,11 @@ struct VaultDownloadsView: View {
 
             Section("On my PC") {
                 if pcItems.isEmpty {
-                    Text(pcReached
-                         ? "Nothing on the PC yet. Send a download there from a title's Audio Vault page."
-                         : "Checking the PC…")
+                    Text(pcEmptyText)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(pcItems) { item in
-                    itemHeader(item.title, season: item.season, label: item.label)
+                ForEach(filteredPC) { item in
+                    itemHeader(item.title, season: item.season, label: item.label, sizeText: pcSizeText(item))
                     ForEach(Array(item.episodes.enumerated()), id: \.element.id) { ix, ep in
                         let state = watchedState(item: (item.title, item.type, item.season, item.tmdbId),
                                                  episodeName: ep.name, fallback: ix + 1,
@@ -178,6 +198,10 @@ struct VaultDownloadsView: View {
                             Text(jobText(job))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                            if (job.state == "failed" || job.state == "needs-login"), job.url != nil {
+                                Button("Sign in and try again") { retryJob = job }
+                                    .font(.footnote)
+                            }
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -194,7 +218,27 @@ struct VaultDownloadsView: View {
                 }
             }
         }
-        .task { await refreshPC() }
+        .task {
+            // Live while he's looking at it (2.5): a PC
+            // download landing shows up on its own.
+            while !Task.isCancelled {
+                await refreshPC()
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
+        }
+        .refreshable { await refreshPC() }
+        .searchable(text: $libraryQuery, prompt: "Search downloads")
+        .sheet(item: $retryJob) { job in
+            NavigationStack {
+                VaultBrowserView(
+                    startURL: URL(string: job.url ?? "") ?? URL(string: "https://audiovault.net")!,
+                    context: VaultContext(
+                        title: job.title, type: job.type ?? "tv",
+                        season: job.season, label: job.label, tmdbId: job.tmdbId
+                    )
+                )
+            }
+        }
         .confirmationDialog(
             "Delete this download?",
             isPresented: Binding(
@@ -234,10 +278,40 @@ struct VaultDownloadsView: View {
         }
     }
 
-    private func itemHeader(_ title: String, season: Int?, label: String) -> some View {
-        Text(VaultQueueBuilder.itemTitle(title: title, season: season, label: label))
-            .font(.headline)
-            .accessibilityAddTraits(.isHeader)
+    private func itemHeader(_ title: String, season: Int?, label: String, sizeText: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(VaultQueueBuilder.itemTitle(title: title, season: season, label: label))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if let sizeText {
+                Text(sizeText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// "24 episodes · 812 MB" for a phone download (2.5),
+    /// sized from the files themselves.
+    private func localSizeText(_ item: VaultLocalItem) -> String {
+        var bytes: Int64 = 0
+        for ep in item.episodes {
+            let url = store.vaultLocalFileURL(item: item, episode: ep)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+               let size = attrs[.size] as? NSNumber {
+                bytes += size.int64Value
+            }
+        }
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return "\(item.episodes.count) \(item.episodes.count == 1 ? "episode" : "episodes") · \(size)"
+    }
+
+    /// Same line for a PC item, from the bridge's
+    /// per-episode sizes.
+    private func pcSizeText(_ item: VaultLibraryItem) -> String {
+        let bytes = item.episodes.reduce(Int64(0)) { $0 + Int64($1.size) }
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return "\(item.episodes.count) \(item.episodes.count == 1 ? "episode" : "episodes") · \(size)"
     }
 
     private func episodeButton(name: String, progressKey: String,
@@ -312,13 +386,58 @@ struct VaultDownloadsView: View {
         }
     }
 
+    private var filteredLocal: [VaultLocalItem] {
+        libraryQuery.isEmpty
+            ? store.vaultLocal
+            : store.vaultLocal.filter { $0.title.localizedCaseInsensitiveContains(libraryQuery) }
+    }
+
+    private var filteredPC: [VaultLibraryItem] {
+        libraryQuery.isEmpty
+            ? pcItems
+            : pcItems.filter { $0.title.localizedCaseInsensitiveContains(libraryQuery) }
+    }
+
+    private var pcEmptyText: String {
+        if pcFailed {
+            return "Couldn't reach the PC. Check it's on and awake, then pull down to try again."
+        }
+        return pcReached
+            ? "Nothing on the PC yet. Send a download there from a title's Audio Vault page."
+            : "Checking the PC…"
+    }
+
+    private func phoneDownloadText(_ entry: ActivePhoneDownload) -> String {
+        switch entry.state {
+        case "unpacking": return "Unpacking…"
+        case "failed": return "Didn't finish: \(entry.error ?? "unknown error")"
+        default: return "Downloading… \(entry.percent) percent."
+        }
+    }
+
     private func refreshPC() async {
-        if let items = try? await store.client.vaultLibrary() {
+        do {
+            let items = try await store.client.vaultLibrary()
             pcItems = items
             pcReached = true
+            pcFailed = false
+        } catch {
+            pcFailed = true
         }
         if let fetched = try? await store.client.vaultJobs() {
             jobs = fetched
+        }
+        // Keep the position store honest (2.5): drop
+        // entries for episodes that no longer exist.
+        if pcReached {
+            var valid = Set<String>()
+            for item in store.vaultLocal {
+                for ep in item.episodes { valid.insert("local:\(item.id):\(ep.file)") }
+            }
+            for item in pcItems {
+                for ep in item.episodes { valid.insert("pc:\(item.id):\(ep.id)") }
+            }
+            store.pruneVaultPositions(validKeys: valid)
         }
     }
 }

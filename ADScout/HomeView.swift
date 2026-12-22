@@ -5,6 +5,7 @@ struct HomeView: View {
     @EnvironmentObject private var player: VaultPlayer
     @State private var query = ""
     var goSearch: (String) -> Void
+    var goLibrary: () -> Void = {}
 
     /// Snapshots taken when Home appears (F6). The launch
     /// check and hit-clearing mutate the store's lists in
@@ -106,8 +107,8 @@ struct HomeView: View {
                         .accessibilityLabel("Now playing: \(player.current?.episodeName ?? ""). Open the player.")
                     }
 
-                    NavigationLink {
-                        VaultDownloadsView()
+                    Button {
+                        goLibrary()
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Downloads")
@@ -220,9 +221,6 @@ struct HomeView: View {
             .navigationDestination(for: SeasonRoute.self) { route in
                 SeasonDetailView(ref: route.ref, season: route.season)
             }
-            .navigationDestination(isPresented: $player.showPlayer) {
-                VaultNowPlayingView()
-            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
@@ -233,7 +231,7 @@ struct HomeView: View {
                 }
             }
             .onAppear {
-                refreshSnapshots()
+                refreshOnAppear()
                 restoreHitFocus()
             }
         }
@@ -315,6 +313,14 @@ struct HomeView: View {
             rows.append(NewEpisodeRow(ref: entry.ref, line: line))
         }
         newEpisodeRows = rows
+    }
+
+    /// Every appearance (2.5): snapshots plus a
+    /// refresh of the Netflix rows, so Picked for you
+    /// and New episodes don't sit stale all session.
+    private func refreshOnAppear() {
+        refreshSnapshots()
+        Task { await loadNetflixRows() }
     }
 
     private func refreshSnapshots() {

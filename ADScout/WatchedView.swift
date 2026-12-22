@@ -81,11 +81,17 @@ struct WatchedView: View {
                 }
             }
             .navigationTitle("Watched")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Label("Settings", systemImage: "gear")
+                    }
+                }
+            }
             .navigationDestination(for: TitleRef.self) { ref in
                 TitleDetailView(ref: ref)
-            }
-            .navigationDestination(isPresented: $player.showPlayer) {
-                VaultNowPlayingView()
             }
             .navigationDestination(for: SeasonRoute.self) { route in
                 SeasonDetailView(ref: route.ref, season: route.season)

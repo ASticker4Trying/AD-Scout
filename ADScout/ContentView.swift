@@ -11,6 +11,8 @@ struct ContentView: View {
             HomeView(goSearch: { query in
                 store.pendingSearch = query
                 selection = 1
+            }, goLibrary: {
+                selection = 4
             })
             .tabItem { Label("Home", systemImage: "house") }
             .tag(0)
@@ -23,7 +25,6 @@ struct ContentView: View {
             WatchlistView()
                 .tabItem { Label("Watchlist", systemImage: "eye") }
                 .tag(2)
-                .badge(store.watchlist.count)
 
             WatchedView()
                 .tabItem { Label("Watched", systemImage: "checkmark.circle") }
@@ -36,15 +37,32 @@ struct ContentView: View {
             // sixth would have collapsed into a More tab.
             NavigationStack {
                 VaultDownloadsView()
-                    .navigationDestination(isPresented: $player.showPlayer) {
-                        VaultNowPlayingView()
-                    }
             }
             .tabItem { Label("Library", systemImage: "arrow.down.circle") }
             .tag(4)
         }
+        // One player for the whole app (2.5): a single
+        // sheet at the root instead of a push registered
+        // inside every tab's stack — the pattern that
+        // crashed 2.2 — plus a mini-player bar above the
+        // tabs whenever something is loaded.
+        .sheet(isPresented: $player.showPlayer) {
+            NavigationStack {
+                VaultNowPlayingView()
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if player.current != nil && !player.showPlayer {
+                MiniPlayerBar()
+            }
+        }
         .task {
             player.attach(store: store)
+            // Restore last session's queue, paused (2.5).
+            player.restoreFromStore()
+            if store.didRecoverFromBackup {
+                Announce.post("Your lists were recovered from the automatic backup.")
+            }
             // Launch check: refresh the watchlist once per
             // opening so Home's "New for you" is current.
             guard !store.didLaunchCheck else { return }
@@ -73,6 +91,48 @@ struct ContentView: View {
             if phase == .background {
                 store.flushPendingSave()
             }
+        }
+    }
+}
+
+
+/// The mini-player (2.5): episode + show, play/pause,
+/// and a tap through to the full player — visible on
+/// every tab while something is loaded.
+private struct MiniPlayerBar: View {
+    @EnvironmentObject private var player: VaultPlayer
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                player.showPlayer = true
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(player.current?.episodeName ?? "")
+                        .font(.subheadline)
+                        .bold()
+                        .lineLimit(1)
+                    Text(player.current?.showTitle ?? "")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .accessibilityLabel("Now playing: \(player.current?.episodeName ?? ""), from \(player.current?.showTitle ?? ""). Open the player.")
+            Spacer()
+            Button {
+                player.toggle()
+            } label: {
+                Label(player.isPlaying ? "Pause" : "Play",
+                      systemImage: player.isPlaying ? "pause.fill" : "play.fill")
+            }
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial)
+        .accessibilityAction(.magicTap) {
+            player.toggle()
         }
     }
 }

@@ -26,6 +26,8 @@ struct VaultBrowserView: View {
     var context: VaultContext
 
     @EnvironmentObject private var store: ScoutStore
+    @EnvironmentObject private var downloads: VaultDownloadCenter
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var model = VaultBrowserModel()
 
     var body: some View {
@@ -42,6 +44,10 @@ struct VaultBrowserView: View {
         .navigationTitle("Audio Vault")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItemGroup(placement: .topBarLeading) {
+                Button("Back") { model.goBack() }
+                Button("Forward") { model.goForward() }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Reload") { model.reload() }
             }
@@ -59,13 +65,24 @@ struct VaultBrowserView: View {
         ) {
             Button("Download to this iPhone") {
                 if let url = model.pendingDownload {
-                    model.downloadToPhone(url: url)
+                    let context = context
+                    Task {
+                        let cookie = await model.cookieHeader()
+                        downloads.start(url: url, cookie: cookie, context: context, store: store)
+                        // The download center owns it now —
+                        // close the vault page (2.5).
+                        dismiss()
+                    }
                 }
                 model.pendingDownload = nil
             }
             Button("Send to my PC") {
                 if let url = model.pendingDownload {
-                    model.sendToPC(url: url)
+                    Task {
+                        // Once the bridge has it, close
+                        // the vault page (2.5).
+                        if await model.sendToPC(url: url) { dismiss() }
+                    }
                 }
                 model.pendingDownload = nil
             }
@@ -87,7 +104,6 @@ final class VaultBrowserModel: ObservableObject {
     private var startURL: URL?
     private var sawLogin = false
     private var retriedAfterLogin = false
-    private var downloader: VaultPhoneDownloader?
 
     func attach(store: ScoutStore, context: VaultContext, startURL: URL) {
         self.store = store
@@ -101,6 +117,14 @@ final class VaultBrowserModel: ObservableObject {
 
     func reload() {
         webView?.reload()
+    }
+
+    func goBack() {
+        if webView?.canGoBack == true { webView?.goBack() }
+    }
+
+    func goForward() {
+        if webView?.canGoForward == true { webView?.goForward() }
     }
 
     /// A page finished loading. When the vault bounces an
@@ -141,114 +165,30 @@ final class VaultBrowserModel: ObservableObject {
             .joined(separator: "; ")
     }
 
-    func downloadToPhone(url: URL) {
-        guard let store, let context else { return }
-        statusText = "Downloading to this iPhone…"
-        Announce.post("Downloading to this iPhone.")
-        Task {
-            let cookie = await cookieHeader()
-            let dl = VaultPhoneDownloader()
-            downloader = dl
-            do {
-                let file = try await dl.download(url: url, cookie: cookie) { [weak self] fraction in
-                    Task { @MainActor in
-                        self?.statusText = "Downloading to this iPhone… \(Int(fraction * 100)) percent."
-                    }
-                }
-                statusText = "Unpacking…"
-                let item = try Self.unpack(file: file, context: context)
-                store.addVaultLocalItem(item)
-                statusText = "Saved on this iPhone: \(item.episodes.count) \(item.episodes.count == 1 ? "episode" : "episodes"). Find it in the Library tab."
-                Announce.post("Downloaded. \(item.episodes.count) episodes saved on this iPhone.")
-                AppLog.post("phone download ok: \(context.title) \(item.episodes.count) episodes", store: store)
-            } catch {
-                statusText = "The download didn't finish. \(error.localizedDescription)"
-                Announce.post("The download didn't finish.")
-                AppLog.post("phone download failed: \(error.localizedDescription)", store: store)
-            }
-        }
-    }
-
-    func sendToPC(url: URL) {
-        guard let store, let context else { return }
+    /// Sends the download to the PC bridge. Returns
+    /// true when the bridge accepted it, so the view
+    /// can close the vault page (2.5).
+    func sendToPC(url: URL) async -> Bool {
+        guard let store, let context else { return false }
         statusText = "Sending to your PC…"
-        Task {
-            let cookie = await cookieHeader()
-            do {
-                _ = try await store.client.vaultFetch(
-                    url: url.absoluteString, cookie: cookie,
-                    title: context.title, type: context.type,
-                    season: context.season, label: context.label,
-                    tmdbId: context.tmdbId
-                )
-                statusText = "Sent to your PC. It downloads and unpacks there — watch the Library tab for it to land."
-                Announce.post("Sent to your PC.")
-                AppLog.post("pc send ok: \(context.title)", store: store)
-            } catch {
-                statusText = "Couldn't reach the bridge. Is the PC on?"
-                Announce.post("Couldn't reach the bridge.")
-                AppLog.post("pc send failed: \(error.localizedDescription)", store: store)
-            }
-        }
-    }
-
-    /// Turn a downloaded file into a registered local item:
-    /// ZIPs unpack (audio entries only, flattened, in
-    /// episode order); a bare audio file becomes a
-    /// one-episode item.
-    private static func unpack(file: URL, context: VaultContext) throws -> VaultLocalItem {
-        let id = "L" + String(Int(Date().timeIntervalSince1970), radix: 36)
-        let dir = ScoutStore.vaultDownloadsDir().appendingPathComponent(id, isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let head = (try? FileHandle(forReadingFrom: file))?.readData(ofLength: 4) ?? Data()
-        let isZip = head.count == 4 && head[0] == 0x50 && head[1] == 0x4b && head[2] == 0x03 && head[3] == 0x04
-        var episodes: [VaultLocalEpisode] = []
-        if isZip {
-            let archive = try Archive(url: file, accessMode: .read)
-            let audioExts: Set<String> = ["mp3", "m4a", "aac", "ogg", "oga", "flac", "wav", "opus"]
-            var names: [String] = []
-            for entry in archive where entry.type == .file {
-                let base = (entry.path as NSString).lastPathComponent
-                let ext = (base as NSString).pathExtension.lowercased()
-                guard audioExts.contains(ext), !names.contains(base) else { continue }
-                _ = try archive.extract(entry, to: dir.appendingPathComponent(base))
-                names.append(base)
-            }
-            names.sort { a, b in
-                let ka = a.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap { Int($0) }
-                let kb = b.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap { Int($0) }
-                for i in 0..<max(ka.count, kb.count) {
-                    let d = (i < ka.count ? ka[i] : 0) - (i < kb.count ? kb[i] : 0)
-                    if d != 0 { return d < 0 }
-                }
-                return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
-            }
-            episodes = names.map {
-                VaultLocalEpisode(name: ($0 as NSString).deletingPathExtension, file: $0)
-            }
-            if episodes.isEmpty {
-                throw NSError(domain: "VaultBrowser", code: 1,
-                              userInfo: [NSLocalizedDescriptionKey: "The ZIP held no audio files."])
-            }
-        } else {
-            var name = file.lastPathComponent
-            if name.isEmpty { name = "episode.mp3" }
-            let dest = dir.appendingPathComponent(name)
-            try FileManager.default.moveItem(at: file, to: dest)
-            episodes = [VaultLocalEpisode(name: (name as NSString).deletingPathExtension, file: name)]
-            return VaultLocalItem(
-                id: id, title: context.title, type: context.type,
+        let cookie = await cookieHeader()
+        do {
+            _ = try await store.client.vaultFetch(
+                url: url.absoluteString, cookie: cookie,
+                title: context.title, type: context.type,
                 season: context.season, label: context.label,
-                tmdbId: context.tmdbId, addedAt: Date().timeIntervalSince1970,
-                episodes: episodes
+                tmdbId: context.tmdbId
             )
+            statusText = "Sent to your PC. It downloads and unpacks there — watch the Library tab for it to land."
+            Announce.post("Sent to your PC.")
+            AppLog.post("pc send ok: \(context.title)", store: store)
+            return true
+        } catch {
+            statusText = "Couldn't reach the bridge. Is the PC on?"
+            Announce.post("Couldn't reach the bridge.")
+            AppLog.post("pc send failed: \(error.localizedDescription)", store: store)
+            return false
         }
-        return VaultLocalItem(
-            id: id, title: context.title, type: context.type,
-            season: context.season, label: context.label,
-            tmdbId: context.tmdbId, addedAt: Date().timeIntervalSince1970,
-            episodes: episodes
-        )
     }
 }
 

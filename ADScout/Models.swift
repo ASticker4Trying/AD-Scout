@@ -836,6 +836,62 @@ struct VaultJob: Codable, Identifiable {
     var note: String?
     var itemId: String?
     var at: Double = 0
+    /// For the Retry action (2.5): the original vault
+    /// download URL and the title context, so the vault
+    /// browser can be reopened right at the download
+    /// after a fresh sign-in.
+    var url: String?
+    var type: String?
+    var season: Int?
+    var tmdbId: Int?
+}
+
+/// The player's last session (2.5), saved so a relaunch
+/// restores the queue paused where he left it — the
+/// Netflix/podcast behavior. VaultPlayable itself isn't
+/// Codable (live URLs/headers); this is its saved shape.
+struct VaultSessionItem: Codable {
+    var positionKey: String
+    var showTitle: String
+    var episodeName: String
+    var urlString: String
+    var headers: [String: String] = [:]
+    var tmdbId: Int = 0
+    var rawTitle: String = ""
+    var mediaType: String = "movie"
+    var season: Int?
+    var episodeNumber: Int = 1
+    var seasonEpisodeCount: Int = 1
+
+    init(_ p: VaultPlayable) {
+        positionKey = p.positionKey
+        showTitle = p.showTitle
+        episodeName = p.episodeName
+        urlString = p.url.absoluteString
+        headers = p.headers
+        tmdbId = p.tmdbId
+        rawTitle = p.rawTitle
+        mediaType = p.mediaType
+        season = p.season
+        episodeNumber = p.episodeNumber
+        seasonEpisodeCount = p.seasonEpisodeCount
+    }
+
+    var playable: VaultPlayable? {
+        guard let url = URL(string: urlString) else { return nil }
+        return VaultPlayable(
+            positionKey: positionKey, showTitle: showTitle,
+            episodeName: episodeName, url: url, headers: headers,
+            tmdbId: tmdbId, rawTitle: rawTitle, mediaType: mediaType,
+            season: season, episodeNumber: episodeNumber,
+            seasonEpisodeCount: seasonEpisodeCount
+        )
+    }
+}
+
+struct VaultSession: Codable {
+    var items: [VaultSessionItem] = []
+    var index: Int = 0
 }
 
 struct VaultJobsResponse: Codable {

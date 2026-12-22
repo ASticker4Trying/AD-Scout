@@ -4,6 +4,7 @@ import SwiftUI
 struct ADScoutApp: App {
     @StateObject private var store = ScoutStore()
     @StateObject private var player = VaultPlayer()
+    @StateObject private var downloads = VaultDownloadCenter()
 
     init() {
         BackgroundCheck.registerHandler()
@@ -14,6 +15,7 @@ struct ADScoutApp: App {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(player)
+                .environmentObject(downloads)
         }
     }
 }

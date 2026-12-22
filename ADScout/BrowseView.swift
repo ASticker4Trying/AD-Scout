@@ -26,6 +26,7 @@ struct BrowseView: View {
     @State private var status = "Pick a category to start browsing."
     @State private var isLoading = false
     @State private var loadToken = 0
+    @FocusState private var focusedTitle: String?
 
     private var mediaType: String { typeSegment == 0 ? "movie" : "tv" }
     private var currentGenres: [GenreItem] {
@@ -126,6 +127,7 @@ struct BrowseView: View {
                                 }
                             }
                             .accessibilityLabel(accessibilityLine(item))
+                            .accessibilityFocused($focusedTitle, equals: item.ref.id)
                             .titleRowQuickActions(ref: item.ref, store: store)
                             .titleRowSwipeActions(ref: item.ref, store: store)
                         }
@@ -152,6 +154,7 @@ struct BrowseView: View {
                                 }
                             }
                             .accessibilityLabel("\(item.title), \(detailLine(item)). \(item.servicesLine).")
+                            .accessibilityFocused($focusedTitle, equals: item.ref.id)
                             .titleRowQuickActions(ref: item.ref, store: store)
                             .titleRowSwipeActions(ref: item.ref, store: store)
                         }
@@ -162,6 +165,7 @@ struct BrowseView: View {
         }
         .navigationTitle("Browse")
         .task { await loadGenres() }
+        .onAppear { restoreRowFocus() }
         .onChange(of: typeSegment) { _, _ in
             genreId = nil
             results = []
@@ -173,6 +177,17 @@ struct BrowseView: View {
         .onChange(of: genreId) { _, _ in reload() }
         .onChange(of: mode) { _, _ in reload() }
         .onChange(of: sort) { _, _ in reload() }
+    }
+
+    /// When he pops back from a title opened here,
+    /// put focus back on its row (2.5 — the last list
+    /// that was missing it).
+    private func restoreRowFocus() {
+        guard let id = store.lastOpenedTitleID else { return }
+        if results.contains(where: { $0.ref.id == id })
+            || shownAdItems.contains(where: { $0.ref.id == id }) {
+            focusedTitle = id
+        }
     }
 
     private func detailLine(_ item: SearchResultItem) -> String {
