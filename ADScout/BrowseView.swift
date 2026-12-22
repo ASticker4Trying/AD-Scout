@@ -26,7 +26,7 @@ struct BrowseView: View {
     @State private var status = "Pick a category to start browsing."
     @State private var isLoading = false
     @State private var loadToken = 0
-    @FocusState private var focusedTitle: String?
+    @AccessibilityFocusState private var focusedTitle: String?
 
     private var mediaType: String { typeSegment == 0 ? "movie" : "tv" }
     private var currentGenres: [GenreItem] {
@@ -271,7 +271,7 @@ private struct BrowseResultRow: View {
     @EnvironmentObject private var store: ScoutStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var item: SearchResultItem
-    var focusedTitle: FocusState<String?>.Binding
+    var focusedTitle: AccessibilityFocusState<String?>.Binding
 
     var body: some View {
         NavigationLink(value: item.ref) {
@@ -311,7 +311,7 @@ private struct BrowseResultRow: View {
 private struct BrowseAdRow: View {
     @EnvironmentObject private var store: ScoutStore
     var item: BrowseAdItem
-    var focusedTitle: FocusState<String?>.Binding
+    var focusedTitle: AccessibilityFocusState<String?>.Binding
 
     var body: some View {
         NavigationLink(value: item.ref) {
