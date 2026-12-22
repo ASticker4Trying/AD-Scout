@@ -20,7 +20,7 @@ struct WatchlistView: View {
         NavigationStack {
             List {
                 if store.watchlist.isEmpty {
-                    Text("Nothing on your watchlist yet. Open a title and tap “Add to watchlist” — AD Scout will keep an eye on it and flag it here and on Home when audio description shows up.")
+                    Text("Nothing on your watchlist yet. Open a title and tap “Add to watchlist” — Yapbuster will keep an eye on it and flag it here and on Home when audio description shows up.")
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("Your watchlist is empty.")
                 } else {

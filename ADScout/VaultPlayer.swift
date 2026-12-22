@@ -540,7 +540,7 @@ final class VaultPlayer: ObservableObject {
         // Next/previous track (2.2.2, remapped 2.2.3):
         // the AirPods double-squeeze arrives as
         // nextTrackCommand — 2.2 never registered it at
-        // all, which is why squeezing did nothing. Kita's
+        // all, which is why squeezing did nothing. The
         // mapping: double-squeeze = skip forward 30,
         // triple-squeeze = back 30 (NOT episode jumps —
         // episodes auto-advance at the end on their own,

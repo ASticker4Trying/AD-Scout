@@ -214,7 +214,7 @@ struct HomeView: View {
             .task {
                 await loadNetflixRows()
             }
-            .navigationTitle("AD Scout")
+            .navigationTitle("Yapbuster")
             .navigationDestination(for: TitleRef.self) { ref in
                 TitleDetailView(ref: ref)
             }

@@ -477,7 +477,7 @@ struct TitleDetailView: View {
                 } label: {
                     vaultRowLabel(version)
                 }
-                .accessibilityLabel("Open \(version.label) in the Audio Vault browser. Downloads stay inside AD Scout.")
+                .accessibilityLabel("Open \(version.label) in the Audio Vault browser. Downloads stay inside Yapbuster.")
             } else {
                 Text(version.label)
             }

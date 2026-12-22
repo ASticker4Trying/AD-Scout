@@ -48,7 +48,7 @@ struct SettingsView: View {
                 } header: {
                     Text("PC bridge")
                 } footer: {
-                    Text("AD Scout asks your PC bridge about each title. The PC needs to be on and reachable at this address.")
+                    Text("Yapbuster asks your bridge about each title. The computer running your bridge needs to be on and reachable at this address.")
                 }
 
                 Section {
@@ -66,7 +66,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Alerts")
                 } footer: {
-                    Text("Best effort, like Margins: iOS decides when background checks run, so news can arrive a while after it happens. There's no push server — the app checks when iOS lets it, and when you open it.")
+                    Text("Best effort: iOS decides when background checks run, so news can arrive a while after it happens. There's no push server — the app checks when iOS lets it, and when you open it.")
                 }
 
                 Section {
@@ -149,8 +149,8 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("AD Scout 2.6 (build 21)")
-                        .accessibilityLabel("AD Scout version 2.6, build 21")
+                    Text("Yapbuster 2.6 (build 21)")
+                        .accessibilityLabel("Yapbuster version 2.6, build 21")
                 } header: {
                     Text("About")
                 }
@@ -167,8 +167,8 @@ struct SettingsView: View {
                         importResult = "Imported. Your lists now match the file."
                         Announce.post("Lists imported.")
                     } else {
-                        importResult = "That file isn't an AD Scout export."
-                        Announce.post("That file isn't an AD Scout export.")
+                        importResult = "That file isn't a Yapbuster export."
+                        Announce.post("That file isn't a Yapbuster export.")
                     }
                 case .failure:
                     importResult = "Import cancelled."

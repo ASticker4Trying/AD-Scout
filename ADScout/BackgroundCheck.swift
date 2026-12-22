@@ -2,8 +2,8 @@ import Foundation
 import BackgroundTasks
 import UserNotifications
 
-/// Alerts-lite: no push server, no
-/// promises about timing. If the user turns background checks
+/// Alerts-lite: no push server, no promises about
+/// timing. If the user turns background checks
 /// on, iOS wakes the app now and then, the watchlist is
 /// re-checked against the bridge, and genuinely new hits
 /// post one local notification. The first background run
@@ -84,7 +84,7 @@ enum BackgroundCheck {
     private static func notify(hits: [Hit]) {
         guard !hits.isEmpty else { return }
         let content = UNMutableNotificationContent()
-        content.title = "AD Scout"
+        content.title = "Yapbuster"
         if hits.count == 1, let hit = hits.first {
             content.body = "\(hit.title): \(hit.reason)."
         } else {
