@@ -111,25 +111,7 @@ struct BrowseView: View {
                         if !isLoading { Text(status).foregroundStyle(.secondary) }
                     } else {
                         ForEach(results) { item in
-                            NavigationLink(value: item.ref) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .font(.headline)
-                                    Text(detailLine(item))
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                    if let overview = item.overview, !overview.isEmpty {
-                                        Text(overview)
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(dynamicTypeSize >= .accessibility1 ? 4 : 2)
-                                    }
-                                }
-                            }
-                            .accessibilityLabel(accessibilityLine(item))
-                            .accessibilityFocused($focusedTitle, equals: item.ref.id)
-                            .titleRowQuickActions(ref: item.ref, store: store)
-                            .titleRowSwipeActions(ref: item.ref, store: store)
+                            BrowseResultRow(item: item, focusedTitle: $focusedTitle)
                         }
                         if page < totalPages {
                             Button("Load more") { loadMore() }
@@ -141,22 +123,7 @@ struct BrowseView: View {
                         if !isLoading { Text(status).foregroundStyle(.secondary) }
                     } else {
                         ForEach(shownAdItems) { item in
-                            NavigationLink(value: item.ref) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .font(.headline)
-                                    Text(detailLine(item))
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                    Text(item.servicesLine)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .accessibilityLabel("\(item.title), \(detailLine(item)). \(item.servicesLine).")
-                            .accessibilityFocused($focusedTitle, equals: item.ref.id)
-                            .titleRowQuickActions(ref: item.ref, store: store)
-                            .titleRowSwipeActions(ref: item.ref, store: store)
+                            BrowseAdRow(item: item, focusedTitle: $focusedTitle)
                         }
                     }
                 }
@@ -293,5 +260,80 @@ struct BrowseView: View {
             }
             if token == loadToken { isLoading = false }
         }
+    }
+}
+
+/// One "All titles" browse row, in its own struct: the
+/// browse list body plus this row inline was more than
+/// the type-checker would chew in reasonable time
+/// (2.5 build fix).
+private struct BrowseResultRow: View {
+    @EnvironmentObject private var store: ScoutStore
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    var item: SearchResultItem
+    var focusedTitle: FocusState<String?>.Binding
+
+    var body: some View {
+        NavigationLink(value: item.ref) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.headline)
+                Text(detailLine)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if let overview = item.overview, !overview.isEmpty {
+                    Text(overview)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(dynamicTypeSize >= .accessibility1 ? 4 : 2)
+                }
+            }
+        }
+        .accessibilityLabel(accessibilityLine)
+        .accessibilityFocused(focusedTitle, equals: item.ref.id)
+        .titleRowQuickActions(ref: item.ref, store: store)
+        .titleRowSwipeActions(ref: item.ref, store: store)
+    }
+
+    private var detailLine: String {
+        if let year = item.year { return "\(item.typeLabel), \(year)" }
+        return item.typeLabel
+    }
+
+    private var accessibilityLine: String {
+        if let year = item.year { return "\(item.title), \(item.typeLabel), \(year)." }
+        return "\(item.title), \(item.typeLabel)."
+    }
+}
+
+/// One "With audio description" browse row — same
+/// extraction as BrowseResultRow.
+private struct BrowseAdRow: View {
+    @EnvironmentObject private var store: ScoutStore
+    var item: BrowseAdItem
+    var focusedTitle: FocusState<String?>.Binding
+
+    var body: some View {
+        NavigationLink(value: item.ref) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.headline)
+                Text(detailLine)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text(item.servicesLine)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityLabel("\(item.title), \(detailLine). \(item.servicesLine).")
+        .accessibilityFocused(focusedTitle, equals: item.ref.id)
+        .titleRowQuickActions(ref: item.ref, store: store)
+        .titleRowSwipeActions(ref: item.ref, store: store)
+    }
+
+    private var detailLine: String {
+        if let year = item.year { return "\(item.typeLabel), \(year)" }
+        return item.typeLabel
     }
 }

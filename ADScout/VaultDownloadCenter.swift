@@ -38,10 +38,10 @@ final class VaultDownloadCenter: ObservableObject {
             downloaders[id] = dl
             defer { downloaders[id] = nil }
             do {
-                let file = try await dl.download(url: url, cookie: cookie) { [weak self] fraction in
+                let file = try await dl.download(url: url, cookie: cookie) { fraction in
                     Task { @MainActor in
-                        if let ix = self?.active.firstIndex(where: { $0.id == id }) {
-                            self?.active[ix].percent = Int(fraction * 100)
+                        if let ix = self.active.firstIndex(where: { $0.id == id }) {
+                            self.active[ix].percent = Int(fraction * 100)
                         }
                     }
                 }
