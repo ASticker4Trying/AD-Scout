@@ -97,6 +97,14 @@ struct WatchedView: View {
                 SeasonDetailView(ref: route.ref, season: route.season)
             }
             .onAppear { restoreRowFocus() }
+            .onChange(of: store.lastOpenedTitleID) { _, newValue in
+                // A title just opened from here (2.6):
+                // release this screen's focus anchor so
+                // VoiceOver can't be pulled back to the
+                // covered list. restoreRowFocus re-anchors
+                // when he pops back.
+                if newValue != nil { focusedEntry = nil }
+            }
         }
     }
 

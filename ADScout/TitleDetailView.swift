@@ -204,6 +204,7 @@ struct TitleDetailView: View {
 
             vaultSections
 
+            downloadedResumeSection
             downloadedVaultSections
             moreLikeThisSection
 
@@ -265,31 +266,25 @@ struct TitleDetailView: View {
             if let cached = store.cachedVerdict(tmdbId: ref.tmdbId, type: ref.type) {
                 verdict = cached
             }
-            // Land focus on the heading (1.9). It is built
-            // from the ref, so it exists from the first
-            // frame — the landing does not wait on the
-            // fetch, and the fetch no longer moves focus
-            // when it lands (reload announces the verdict
-            // instead).
-            // Land focus on the heading once the push
-            // transition has settled (2.0) — and land it
-            // AGAIN whenever the page restructures under
-            // it (2.1). The bridge logs showed the page and
-            // its verdict loading fine while VoiceOver
-            // never arrived: on a cold open the verdict
-            // swaps whole sections in a second or two after
-            // the push (Audio Vault groups, the Stremio
-            // button, season rows), and that rebuild is
-            // what threw focus off the page. A cached open
-            // changes nothing, so the second landing simply
-            // never fires there.
-            landFocusOnHeading()
-            let changed = await reload()
-            if changed { landFocusOnHeading() }
+            // ONE focus claim (2.6), made once the first
+            // load has landed and the push transition has
+            // settled — see claimFocusOnHeading(). The
+            // 1.9–2.1 approach landed early and re-landed
+            // after every restructure; those repeated
+            // yanks, plus the covered list still holding
+            // its own focus anchor, are what stranded
+            // VoiceOver on the previous screen (the "hit
+            // Back to see the page" bug). The lists now
+            // release their anchors when a title opens.
+            let loadStarted = Date()
+            _ = await reload()
+            let waited = Date().timeIntervalSince(loadStarted)
+            if waited < 0.6 {
+                try? await Task.sleep(nanoseconds: UInt64((0.6 - waited) * 1_000_000_000))
+            }
+            claimFocusOnHeading()
             if ref.type == "tv" {
-                let hadSpecials = specialsFound
                 await probeSpecials()
-                if specialsFound != hadSpecials { landFocusOnHeading() }
             }
             if let items = try? await store.client.vaultLibrary() {
                 pcVaultItems = items.filter { $0.tmdbId == ref.tmdbId }
@@ -541,6 +536,38 @@ struct TitleDetailView: View {
         return store.isVaultEpisodeWatched(tmdbId: tmdbId, type: type, season: season, episode: episode)
     }
 
+    /// "Start where I am" (2.6): one row over this
+    /// title's downloaded episodes — resume the episode
+    /// in progress, or play the next unwatched one — and
+    /// the rest of that season queues behind it.
+    @ViewBuilder
+    private var downloadedResumeSection: some View {
+        let local = store.vaultLocal.filter { $0.tmdbId == ref.tmdbId }
+        if !local.isEmpty || !pcVaultItems.isEmpty {
+            if let spot = VaultQueueBuilder.resumeSpot(
+                store: store,
+                queues: VaultQueueBuilder.queues(store: store, local: local, pc: pcVaultItems)
+            ) {
+                let playable = spot.queue[spot.index]
+                let detail = VaultQueueBuilder.spotDetail(spot)
+                Section("Continue") {
+                    Button {
+                        player.play(queue: spot.queue, startingAt: spot.index)
+                        player.showPlayer = true
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(spot.isResume ? "Resume" : "Play") \(playable.episodeName)")
+                            Text(detail)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel("\(spot.isResume ? "Resume" : "Play") \(playable.episodeName). \(detail).")
+                }
+            }
+        }
+    }
+
     /// "More like this" (2.4): AD-confirmed
     /// recommendations from the bridge, tappable
     /// straight to their own title pages.
@@ -724,11 +751,13 @@ struct TitleDetailView: View {
     /// settle delay. Called when the page appears, and
     /// again whenever the page's content restructures
     /// under it (2.1).
-    private func landFocusOnHeading() {
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            focus = .heading
-        }
+    /// The single focus claim for this page (2.6): land
+    /// on the heading and tell VoiceOver the screen
+    /// changed, so it starts reading here instead of on
+    /// the covered list.
+    private func claimFocusOnHeading() {
+        focus = .heading
+        Announce.screenChanged(headingLabel)
     }
 
     private var adpText: String {

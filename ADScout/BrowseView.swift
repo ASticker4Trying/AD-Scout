@@ -133,6 +133,14 @@ struct BrowseView: View {
         .navigationTitle("Browse")
         .task { await loadGenres() }
         .onAppear { restoreRowFocus() }
+        .onChange(of: store.lastOpenedTitleID) { _, newValue in
+            // A title just opened from here (2.6):
+            // release this screen's focus anchor so
+            // VoiceOver can't be pulled back to the
+            // covered list. restoreRowFocus re-anchors
+            // when he pops back.
+            if newValue != nil { focusedTitle = nil }
+        }
         .onChange(of: typeSegment) { _, _ in
             genreId = nil
             results = []

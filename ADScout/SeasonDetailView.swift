@@ -142,29 +142,31 @@ struct SeasonDetailView: View {
             Text("This removes every watched mark for \(seasonPhrase) of \(ref.title).")
         }
         .task {
+            // Register the opening like the title page
+            // does (2.6): the list this page was pushed
+            // from releases its VoiceOver focus anchor, so
+            // focus can't be pulled back to the covered
+            // screen.
+            store.lastOpenedTitleID = ref.id
             let hadCache = store.cachedSeason(tmdbId: ref.tmdbId, season: season) != nil
             if let cached = store.cachedSeason(tmdbId: ref.tmdbId, season: season) {
                 seasonInfo = cached
             }
-            // Same delayed landing as the title page (2.0):
-            // a focus move made inside the push transition
-            // can strand VoiceOver on the previous screen.
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 450_000_000)
-                focusNextUnwatchedIfNeeded()
-            }
             await reload(announceLoad: !hadCache)
-            // Land again now the episodes are in (2.1): on a
-            // cold season the appear landing ran before any
-            // rows existed, so there was nothing to land on.
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                if progress?.hasProgress == true {
-                    focusNextUnwatchedIfNeeded()
-                } else {
-                    focus = .progress
-                }
+            // ONE focus claim, after the episodes are in
+            // and the push has settled (2.6). The old
+            // land-early-then-land-again pair raced the
+            // rebuild; combined with the covered list
+            // still holding its own focus anchor, it
+            // could strand VoiceOver on the covered
+            // screen — the "hit Back to see the page" bug.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if progress?.hasProgress == true {
+                focusNextUnwatchedIfNeeded()
+            } else {
+                focus = .progress
             }
+            Announce.screenChanged("\(ref.title), \(seasonName)")
         }
     }
 

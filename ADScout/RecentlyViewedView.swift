@@ -57,6 +57,14 @@ struct RecentlyViewedView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "Search your history")
         .onAppear { restoreRowFocus() }
+        .onChange(of: store.lastOpenedTitleID) { _, newValue in
+            // A title just opened from here (2.6):
+            // release this screen's focus anchor so
+            // VoiceOver can't be pulled back to the
+            // covered list. restoreRowFocus re-anchors
+            // when he pops back.
+            if newValue != nil { focusedEntry = nil }
+        }
     }
 
     /// When this screen comes back into view after a title

@@ -12,4 +12,14 @@ enum Announce {
             UIAccessibility.post(notification: .announcement, argument: message)
         }
     }
+
+    /// Tell VoiceOver a new screen has taken over (2.6):
+    /// the system-level "the screen changed" signal, so
+    /// focus moves to the new page instead of lingering
+    /// on the covered one.
+    static func screenChanged(_ message: String) {
+        DispatchQueue.main.async {
+            UIAccessibility.post(notification: .screenChanged, argument: message)
+        }
+    }
 }

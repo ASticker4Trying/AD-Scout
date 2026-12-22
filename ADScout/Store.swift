@@ -578,6 +578,17 @@ final class ScoutStore: ObservableObject {
         return "Started, \(Int(pos / 60)) minutes in"
     }
 
+    /// "12 minutes left" for an episode row (2.6) —
+    /// empty unless the episode is part-way through and
+    /// its length is known.
+    func vaultTimeLeftText(forKey key: String) -> String {
+        let pos = vaultPositions[key] ?? 0
+        let dur = vaultDurations[key] ?? 0
+        guard pos > 0, dur > 0, pos < dur - 5 else { return "" }
+        let left = max(1, Int((dur - pos) / 60))
+        return "\(left) minute\(left == 1 ? "" : "s") left"
+    }
+
     private func recordRecent(_ verdict: TitleVerdict) {
         recentlyViewed.removeAll { $0.tmdbId == verdict.tmdbId && $0.type == verdict.type }
         recentlyViewed.insert(RecentEntry(

@@ -234,6 +234,14 @@ struct HomeView: View {
                 refreshOnAppear()
                 restoreHitFocus()
             }
+            .onChange(of: store.lastOpenedTitleID) { _, newValue in
+                // A title just opened from here (2.6):
+                // release this screen's focus anchor so
+                // VoiceOver can't be pulled back to the
+                // covered list. restoreHitFocus re-anchors
+                // when he pops back.
+                if newValue != nil { focusedHit = nil }
+            }
         }
     }
 

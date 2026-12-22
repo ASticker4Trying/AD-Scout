@@ -106,6 +106,14 @@ struct NewlyDescribedView: View {
         .navigationTitle("Newly described")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { restoreRowFocus() }
+        .onChange(of: store.lastOpenedTitleID) { _, newValue in
+            // A title just opened from here (2.6):
+            // release this screen's focus anchor so
+            // VoiceOver can't be pulled back to the
+            // covered list. restoreRowFocus re-anchors
+            // when he pops back.
+            if newValue != nil { focusedItem = nil }
+        }
         .task { await load() }
         .onChange(of: segment) { _, newSegment in
             // Same convention as Popular (F5): say which
