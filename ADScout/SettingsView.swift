@@ -149,12 +149,13 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("Yapbuster 2.6 (build 21)")
-                        .accessibilityLabel("Yapbuster version 2.6, build 21")
+                    Text("Yapbuster 2.7 (build 22)")
+                        .accessibilityLabel("Yapbuster version 2.7, build 22")
                 } header: {
                     Text("About")
                 }
             }
+            .yapScreen()
             .navigationTitle("Settings")
             .onAppear { store.flushPendingSave() }
             .onDisappear { store.save() }

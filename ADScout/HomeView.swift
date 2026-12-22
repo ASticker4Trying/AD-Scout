@@ -149,22 +149,31 @@ struct HomeView: View {
 
                 if !shownContinue.isEmpty {
                     Section {
-                        ForEach(shownContinue) { item in
-                            // Straight to the season's episode
-                            // list (C2): the row already knows
-                            // the show, season, and next episode.
-                            NavigationLink(value: SeasonRoute(ref: item.ref, season: item.season)) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.ref.title)
-                                        .font(.headline)
-                                    Text(nextEpisodeLine(item))
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
+                        // A poster rail now (2.7): the same
+                        // links, in the same order, with the
+                        // same labels and hints — only the
+                        // label's face changed, from text
+                        // rows to poster cards.
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 12) {
+                                ForEach(shownContinue) { item in
+                                    // Straight to the season's episode
+                                    // list (C2): the card already knows
+                                    // the show, season, and next episode.
+                                    NavigationLink(value: SeasonRoute(ref: item.ref, season: item.season)) {
+                                        PosterCard(title: item.ref.title,
+                                                   path: item.ref.posterPath,
+                                                   meta: nextEpisodeLine(item))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("\(item.line).")
+                                    .accessibilityHint("Double tap to open the episode list for season \(item.season)")
                                 }
                             }
-                            .accessibilityLabel("\(item.line).")
-                            .accessibilityHint("Double tap to open the episode list for season \(item.season)")
+                            .padding(.vertical, 4)
                         }
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        .listRowBackground(Color.clear)
                     } header: {
                         Text("Continue watching")
                     }
@@ -174,12 +183,24 @@ struct HomeView: View {
                     Section("New episodes") {
                         ForEach(newEpisodeRows) { row in
                             NavigationLink(value: row.ref) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.ref.title)
-                                        .font(.headline)
-                                    Text(row.line)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
+                                // A backdrop card leads the
+                                // row (2.7): artwork from the
+                                // cached verdict when there is
+                                // one, a designed study
+                                // otherwise. Decoration only;
+                                // the label is unchanged.
+                                HStack(alignment: .top, spacing: 12) {
+                                    PosterImage(path: store.cachedVerdict(tmdbId: row.ref.tmdbId, type: row.ref.type)?.backdropPath
+                                                        ?? store.cachedVerdict(tmdbId: row.ref.tmdbId, type: row.ref.type)?.posterPath,
+                                                title: row.ref.title, aspect: 16.0 / 9.0,
+                                                width: 74, placeholderText: .initials)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(row.ref.title)
+                                            .font(.headline)
+                                        Text(row.line)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                             .accessibilityLabel("\(row.ref.title). \(row.line).")
@@ -189,18 +210,28 @@ struct HomeView: View {
 
                 if !pickedForYou.isEmpty {
                     Section("Picked for you") {
-                        ForEach(pickedForYou) { item in
-                            NavigationLink(value: item.ref) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .font(.headline)
-                                    Text(pickLine(item))
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
+                        // Poster rail (2.7), same treatment
+                        // as Continue watching: same links,
+                        // same order, same labels. These are
+                        // AD-confirmed picks, so their posters
+                        // wear the gold AD badge.
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 12) {
+                                ForEach(pickedForYou) { item in
+                                    NavigationLink(value: item.ref) {
+                                        PosterCard(title: item.title,
+                                                   path: item.posterPath,
+                                                   meta: pickLine(item),
+                                                   badge: true)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("\(item.title). \(pickLine(item)).")
                                 }
                             }
-                            .accessibilityLabel("\(item.title). \(pickLine(item)).")
+                            .padding(.vertical, 4)
                         }
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        .listRowBackground(Color.clear)
                     }
                 }
 
@@ -211,6 +242,7 @@ struct HomeView: View {
                     }
                 }
             }
+            .yapScreen()
             .task {
                 await loadNetflixRows()
             }

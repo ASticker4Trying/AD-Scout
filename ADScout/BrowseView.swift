@@ -129,7 +129,9 @@ struct BrowseView: View {
                 }
             }
             .listStyle(.plain)
+            .yapScreen()
         }
+        .background(Theme.midnight)
         .navigationTitle("Browse")
         .task { await loadGenres() }
         .onAppear { restoreRowFocus() }
@@ -283,17 +285,23 @@ private struct BrowseResultRow: View {
 
     var body: some View {
         NavigationLink(value: item.ref) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.headline)
-                Text(detailLine)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                if let overview = item.overview, !overview.isEmpty {
-                    Text(overview)
-                        .font(.footnote)
+            // Poster thumb (2.7): decoration only, the
+            // spoken label is unchanged.
+            HStack(alignment: .top, spacing: 12) {
+                PosterImage(path: item.posterPath, title: item.title,
+                            width: 46, placeholderText: .initials)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.headline)
+                    Text(detailLine)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(dynamicTypeSize >= .accessibility1 ? 4 : 2)
+                    if let overview = item.overview, !overview.isEmpty {
+                        Text(overview)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(dynamicTypeSize >= .accessibility1 ? 4 : 2)
+                    }
                 }
             }
         }
@@ -323,15 +331,24 @@ private struct BrowseAdRow: View {
 
     var body: some View {
         NavigationLink(value: item.ref) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.headline)
-                Text(detailLine)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Text(item.servicesLine)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            // Poster thumb with the AD badge (2.7): every
+            // row on this list is AD-confirmed, so the
+            // badge is earned; the services line also
+            // turns gold, and says the same words aloud.
+            HStack(alignment: .top, spacing: 12) {
+                PosterImage(path: item.posterPath, title: item.title,
+                            width: 46, badge: true, placeholderText: .initials)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.headline)
+                    Text(detailLine)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text(item.servicesLine)
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Theme.gold)
+                }
             }
         }
         .accessibilityLabel("\(item.title), \(detailLine). \(item.servicesLine).")

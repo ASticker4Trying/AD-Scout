@@ -37,15 +37,24 @@ struct RecentlyViewedView: View {
             } else {
                 ForEach(shown) { entry in
                     NavigationLink(value: entry.ref) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.title)
-                                .font(.headline)
-                            Text(entry.verdict.summaryLine)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Text("Last checked \(checkedText(entry.lastChecked))")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                        // Poster thumb (2.7) from the stored
+                        // verdict's artwork, badged when the
+                        // verdict found description — the
+                        // summary line says the same thing.
+                        HStack(alignment: .top, spacing: 12) {
+                            PosterImage(path: entry.verdict.posterPath, title: entry.title,
+                                        width: 46, badge: entry.verdict.adp.status == "found",
+                                        placeholderText: .initials)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.title)
+                                    .font(.headline)
+                                Text(entry.verdict.summaryLine)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                Text("Last checked \(checkedText(entry.lastChecked))")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .accessibilityLabel("\(entry.title). \(entry.verdict.summaryLine). Last checked \(checkedText(entry.lastChecked)).")
@@ -53,6 +62,7 @@ struct RecentlyViewedView: View {
                 }
             }
         }
+        .yapScreen()
         .navigationTitle("Recently viewed")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "Search your history")

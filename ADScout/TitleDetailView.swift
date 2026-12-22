@@ -75,6 +75,19 @@ struct TitleDetailView: View {
 
     var body: some View {
         List {
+            // The backdrop card (2.7): pure decoration,
+            // hidden from VoiceOver, so the heading below
+            // is still the first thing focus meets — the
+            // picture just fills the top of the screen for
+            // sighted eyes, melting into the page.
+            Section {
+                PosterImage(path: verdict?.backdropPath ?? ref.backdropPath,
+                            title: ref.title, aspect: 16.0 / 9.0)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
             Section {
                 // The loading and failure lines live INSIDE
                 // the heading element (2.1): as separate rows
@@ -82,7 +95,15 @@ struct TitleDetailView: View {
                 // every row that swaps while VoiceOver is
                 // landing is a chance for focus to fall off
                 // the page. One element, updating in place.
-                VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 12) {
+                    // The poster beside the title (2.7):
+                    // decoration, outside the spoken label
+                    // (which is set explicitly below).
+                    PosterImage(path: verdict?.posterPath ?? ref.posterPath,
+                                title: ref.title, width: 54,
+                                badge: verdict?.adp.status == "found",
+                                placeholderText: .initials)
+                    VStack(alignment: .leading, spacing: 4) {
                     Text(ref.title)
                         .font(.title3)
                         .fontWeight(.semibold)
@@ -99,6 +120,7 @@ struct TitleDetailView: View {
                              : "Showing last known answers — the bridge couldn't be reached just now.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                    }
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -168,8 +190,16 @@ struct TitleDetailView: View {
             }
 
             Section("Audio description") {
+                // The verdict banner (2.7): when description
+                // was found, this row becomes the gold
+                // ticket — black text on Marquee Gold. The
+                // words are the same words, spoken the same
+                // way; only the paint changed.
                 Text(adpText)
                     .accessibilityLabel(adpText)
+                    .fontWeight(verdict?.adp.status == "found" ? .semibold : .regular)
+                    .foregroundStyle(verdict?.adp.status == "found" ? Theme.onGold : Color.primary)
+                    .listRowBackground(verdict?.adp.status == "found" ? Theme.gold : Theme.surface)
             }
 
             // Ranked routes (1.7): only when he has picked
@@ -246,6 +276,7 @@ struct TitleDetailView: View {
                 }
             }
         }
+        .yapScreen()
         .task(id: ref.id) {
             recommendations = (try? await store.client.recommendations(tmdbId: ref.tmdbId, type: ref.type)) ?? []
         }
@@ -551,18 +582,24 @@ struct TitleDetailView: View {
                 let playable = spot.queue[spot.index]
                 let detail = VaultQueueBuilder.spotDetail(spot)
                 Section("Continue") {
+                    // The big gold Play/Resume (2.7): the
+                    // row itself is the gold button face.
+                    // Same button, same label, same action.
                     Button {
                         player.play(queue: spot.queue, startingAt: spot.index)
                         player.showPlayer = true
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(spot.isResume ? "Resume" : "Play") \(playable.episodeName)")
+                                .fontWeight(.bold)
+                                .foregroundStyle(Theme.onGold)
                             Text(detail)
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.onGold.opacity(0.75))
                         }
                     }
                     .accessibilityLabel("\(spot.isResume ? "Resume" : "Play") \(playable.episodeName). \(detail).")
+                    .listRowBackground(Theme.gold)
                 }
             }
         }
@@ -577,12 +614,19 @@ struct TitleDetailView: View {
             Section("More like this") {
                 ForEach(recommendations) { item in
                     NavigationLink(value: item.ref) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                                .font(.headline)
-                            Text(recommendationLine(item))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                        // Poster thumb with the AD badge
+                        // (2.7): these picks are AD-confirmed.
+                        // Decoration only; label unchanged.
+                        HStack(alignment: .top, spacing: 12) {
+                            PosterImage(path: item.posterPath, title: item.title,
+                                        width: 46, badge: true, placeholderText: .initials)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .font(.headline)
+                                Text(recommendationLine(item))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .accessibilityLabel("\(item.title). \(recommendationLine(item)).")

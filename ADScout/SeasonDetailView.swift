@@ -125,6 +125,7 @@ struct SeasonDetailView: View {
                 }
             }
         }
+        .yapScreen()
         .navigationTitle("\(ref.title) — \(seasonName)")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Clear \(seasonPhrase)?",
@@ -179,6 +180,15 @@ struct SeasonDetailView: View {
             focus = .episode(episode.episode)
         } label: {
             HStack {
+                // Episode still (2.7): only when the bridge
+                // sent one — no placeholder tiles in this
+                // dense toggle list. Decoration only; the
+                // row's spoken label is unchanged.
+                if let still = episode.stillPath {
+                    PosterImage(path: still, title: episode.name,
+                                aspect: 16.0 / 9.0, width: 64,
+                                placeholderText: .initials)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Episode \(episode.episode)")
                         .font(.headline)

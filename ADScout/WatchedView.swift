@@ -52,12 +52,20 @@ struct WatchedView: View {
                     Section("Movies") {
                         ForEach(movies) { entry in
                             NavigationLink(value: entry.ref) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.title)
-                                        .font(.headline)
-                                    Text("Watched \(dateText(entry.watchedDate))")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
+                                // Poster thumb (2.7) when a
+                                // verdict for this title is
+                                // cached; a designed placeholder
+                                // otherwise. Decoration only.
+                                HStack(alignment: .top, spacing: 12) {
+                                    PosterImage(path: store.cachedVerdict(tmdbId: entry.tmdbId, type: entry.type)?.posterPath,
+                                                title: entry.title, width: 46, placeholderText: .initials)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(entry.title)
+                                            .font(.headline)
+                                        Text("Watched \(dateText(entry.watchedDate))")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                             .accessibilityLabel("\(entry.title). Watched \(dateText(entry.watchedDate)).")
@@ -80,6 +88,7 @@ struct WatchedView: View {
                     }
                 }
             }
+            .yapScreen()
             .navigationTitle("Watched")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -139,13 +148,20 @@ struct WatchedView: View {
     }
 
     private func showRowContent(_ entry: WatchedEntry) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(entry.title)
-                .font(.headline)
-            ForEach(showLines(entry), id: \.self) { line in
-                Text(line)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        // Poster thumb (2.7), same source as the movie
+        // rows: the cached verdict's artwork, or a
+        // designed placeholder.
+        HStack(alignment: .top, spacing: 12) {
+            PosterImage(path: store.cachedVerdict(tmdbId: entry.tmdbId, type: entry.type)?.posterPath,
+                        title: entry.title, width: 46, placeholderText: .initials)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title)
+                    .font(.headline)
+                ForEach(showLines(entry), id: \.self) { line in
+                    Text(line)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

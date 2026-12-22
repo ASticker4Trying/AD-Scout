@@ -9,10 +9,19 @@ struct SearchResultItem: Codable, Identifiable, Hashable {
     var title: String
     var year: Int?
     var overview: String?
+    /// Artwork (2.7): additive and optional — bridges
+    /// that pass TMDB poster/backdrop paths through fill
+    /// these in; older bridges omit them and the app
+    /// draws designed placeholders instead.
+    var posterPath: String? = nil
+    var backdropPath: String? = nil
 
     var id: String { "\(type)-\(tmdbId)" }
     var typeLabel: String { type == "tv" ? "Show" : "Movie" }
-    var ref: TitleRef { TitleRef(tmdbId: tmdbId, type: type, title: title, year: year, overview: overview) }
+    var ref: TitleRef {
+        TitleRef(tmdbId: tmdbId, type: type, title: title, year: year, overview: overview,
+                 posterPath: posterPath, backdropPath: backdropPath)
+    }
 }
 
 struct SearchResponse: Codable {
@@ -40,6 +49,10 @@ struct TitleRef: Identifiable, Hashable {
     /// show a summary even before (or without) a fresh
     /// title fetch. The title response's overview wins.
     var overview: String? = nil
+    /// Artwork paths (2.7), carried the same way as the
+    /// overview; nil whenever the source didn't have any.
+    var posterPath: String? = nil
+    var backdropPath: String? = nil
 
     var id: String { "\(type)-\(tmdbId)" }
     var typeLabel: String { type == "tv" ? "Show" : "Movie" }
@@ -155,6 +168,11 @@ struct TitleVerdict: Codable, Equatable {
     var seasons: Int?
     /// Brief plot summary from the bridge; may be empty.
     var overview: String = ""
+    /// Artwork paths (2.7): additive/optional, like
+    /// `providers` — absent from verdicts cached before
+    /// the bridge passed artwork through.
+    var posterPath: String? = nil
+    var backdropPath: String? = nil
     /// Shows only, e.g. "Returning Series" or "Ended".
     /// Null for movies and when the bridge doesn't know.
     var showStatus: String?
@@ -183,6 +201,7 @@ struct TitleVerdict: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case tmdbId, type, title, year, imdbId, seasons, overview, showStatus
         case adp, vault, stremio, providers
+        case posterPath, backdropPath
     }
 
     init(from decoder: Decoder) throws {
@@ -199,11 +218,14 @@ struct TitleVerdict: Codable, Equatable {
         vault = try c.decodeIfPresent(VaultInfo.self, forKey: .vault) ?? VaultInfo()
         stremio = try c.decodeIfPresent(StremioInfo.self, forKey: .stremio) ?? StremioInfo()
         providers = try c.decodeIfPresent(RegionProviders.self, forKey: .providers)
+        posterPath = try c.decodeIfPresent(String.self, forKey: .posterPath)
+        backdropPath = try c.decodeIfPresent(String.self, forKey: .backdropPath)
     }
 
     var ref: TitleRef {
         TitleRef(tmdbId: tmdbId, type: type, title: title, year: year,
-                 overview: overview.isEmpty ? nil : overview)
+                 overview: overview.isEmpty ? nil : overview,
+                 posterPath: posterPath, backdropPath: backdropPath)
     }
 
     /// One-line status used on watchlist rows.
@@ -226,16 +248,22 @@ struct SeasonEpisode: Codable, Equatable, Identifiable {
     var name: String
     var airDate: String?
     var runtime: Int?
+    /// Episode still artwork (2.7): additive/optional,
+    /// filled only when the bridge passes TMDB stills
+    /// through.
+    var stillPath: String? = nil
 
     var id: Int { episode }
 
-    enum CodingKeys: String, CodingKey { case episode, name, airDate, runtime }
+    enum CodingKeys: String, CodingKey { case episode, name, airDate, runtime, stillPath }
 
-    init(episode: Int, name: String, airDate: String? = nil, runtime: Int? = nil) {
+    init(episode: Int, name: String, airDate: String? = nil, runtime: Int? = nil,
+         stillPath: String? = nil) {
         self.episode = episode
         self.name = name
         self.airDate = airDate
         self.runtime = runtime
+        self.stillPath = stillPath
     }
 
     init(from decoder: Decoder) throws {
@@ -244,6 +272,7 @@ struct SeasonEpisode: Codable, Equatable, Identifiable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         airDate = try c.decodeIfPresent(String.self, forKey: .airDate)
         runtime = try c.decodeIfPresent(Int.self, forKey: .runtime)
+        stillPath = try c.decodeIfPresent(String.self, forKey: .stillPath)
     }
 }
 
@@ -287,16 +316,24 @@ struct PopularItem: Codable, Identifiable, Equatable {
     var title: String
     var year: Int?
     var services: [String] = []
+    /// Artwork paths (2.7): additive/optional, absent
+    /// from payloads cached before the bridge passed
+    /// artwork through.
+    var posterPath: String? = nil
+    var backdropPath: String? = nil
 
     var id: Int { tmdbId }
 
-    enum CodingKeys: String, CodingKey { case tmdbId, title, year, services }
+    enum CodingKeys: String, CodingKey { case tmdbId, title, year, services, posterPath, backdropPath }
 
-    init(tmdbId: Int, title: String, year: Int?, services: [String]) {
+    init(tmdbId: Int, title: String, year: Int?, services: [String],
+         posterPath: String? = nil, backdropPath: String? = nil) {
         self.tmdbId = tmdbId
         self.title = title
         self.year = year
         self.services = services
+        self.posterPath = posterPath
+        self.backdropPath = backdropPath
     }
 
     init(from decoder: Decoder) throws {
@@ -305,10 +342,13 @@ struct PopularItem: Codable, Identifiable, Equatable {
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         year = try c.decodeIfPresent(Int.self, forKey: .year)
         services = try c.decodeIfPresent([String].self, forKey: .services) ?? []
+        posterPath = try c.decodeIfPresent(String.self, forKey: .posterPath)
+        backdropPath = try c.decodeIfPresent(String.self, forKey: .backdropPath)
     }
 
     func ref(as type: String) -> TitleRef {
-        TitleRef(tmdbId: tmdbId, type: type, title: title, year: year)
+        TitleRef(tmdbId: tmdbId, type: type, title: title, year: year,
+                 posterPath: posterPath, backdropPath: backdropPath)
     }
 
     /// "AD on: Netflix, Prime Video" — shown under the
@@ -390,16 +430,22 @@ struct BrowseAdItem: Codable, Identifiable, Equatable {
     var year: Int?
     var overview: String?
     var services: [String] = []
+    /// Artwork paths (2.7): additive/optional.
+    var posterPath: String? = nil
+    var backdropPath: String? = nil
 
     var id: String { "\(type)-\(tmdbId)" }
     var typeLabel: String { type == "tv" ? "Show" : "Movie" }
-    var ref: TitleRef { TitleRef(tmdbId: tmdbId, type: type, title: title, year: year, overview: overview) }
+    var ref: TitleRef {
+        TitleRef(tmdbId: tmdbId, type: type, title: title, year: year, overview: overview,
+                 posterPath: posterPath, backdropPath: backdropPath)
+    }
     var servicesLine: String {
         services.isEmpty ? "Audio description available"
                          : "AD on: \(services.joined(separator: ", "))"
     }
 
-    enum CodingKeys: String, CodingKey { case tmdbId, type, title, year, overview, services }
+    enum CodingKeys: String, CodingKey { case tmdbId, type, title, year, overview, services, posterPath, backdropPath }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -409,6 +455,8 @@ struct BrowseAdItem: Codable, Identifiable, Equatable {
         year = try c.decodeIfPresent(Int.self, forKey: .year)
         overview = try c.decodeIfPresent(String.self, forKey: .overview)
         services = try c.decodeIfPresent([String].self, forKey: .services) ?? []
+        posterPath = try c.decodeIfPresent(String.self, forKey: .posterPath)
+        backdropPath = try c.decodeIfPresent(String.self, forKey: .backdropPath)
     }
 }
 
@@ -627,8 +675,14 @@ struct RecommendationItem: Codable, Identifiable, Equatable {
     var title: String
     var year: Int?
     var services: [String] = []
+    /// Artwork paths (2.7): additive/optional.
+    var posterPath: String? = nil
+    var backdropPath: String? = nil
     var id: String { "\(type)-\(tmdbId)" }
-    var ref: TitleRef { TitleRef(tmdbId: tmdbId, type: type, title: title, year: year) }
+    var ref: TitleRef {
+        TitleRef(tmdbId: tmdbId, type: type, title: title, year: year,
+                 posterPath: posterPath, backdropPath: backdropPath)
+    }
 }
 
 struct RecommendationsResponse: Codable {
@@ -706,7 +760,8 @@ struct RecentEntry: Codable, Identifiable, Equatable {
     var id: String { "\(type)-\(tmdbId)" }
     var ref: TitleRef {
         TitleRef(tmdbId: tmdbId, type: type, title: title, year: year,
-                 overview: verdict.overview.isEmpty ? nil : verdict.overview)
+                 overview: verdict.overview.isEmpty ? nil : verdict.overview,
+                 posterPath: verdict.posterPath, backdropPath: verdict.backdropPath)
     }
 }
 
