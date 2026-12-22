@@ -38,6 +38,10 @@ struct TitleDetailView: View {
     }
     @AccessibilityFocusState private var focus: FocusTarget?
 
+    /// When this page opened (2.7.2): the settle window
+    /// for focus re-claims is measured from here.
+    @State private var appearedAt = Date()
+
     private var onWatchlist: Bool {
         store.watchEntry(tmdbId: ref.tmdbId, type: ref.type) != nil
     }
@@ -320,6 +324,31 @@ struct TitleDetailView: View {
             if let items = try? await store.client.vaultLibrary() {
                 pcVaultItems = items.filter { $0.tmdbId == ref.tmdbId }
             }
+        }
+        // Early focus claim (2.7.2): the heading exists
+        // from the first frame, so land on it once the
+        // push settles — don't make VoiceOver wait for
+        // the slowest fetch on the page. The post-load
+        // claim in the task above still runs.
+        .task {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            claimFocusOnHeading()
+        }
+        // Settle re-claims (2.7.2): sections that land
+        // late — recommendations, the PC vault list, a
+        // specials probe — rebuild the list and can knock
+        // focus off the page entirely. Re-land the heading
+        // claim when one lands, but only inside the
+        // settle window, so a claim never yanks him back
+        // after he has started swiping.
+        .onChange(of: recommendations.count) { _, _ in
+            reclaimFocusIfSettling()
+        }
+        .onChange(of: pcVaultItems.count) { _, _ in
+            reclaimFocusIfSettling()
+        }
+        .onChange(of: specialsFound) { _, _ in
+            reclaimFocusIfSettling()
         }
         // Changing the region in Settings re-asks the
         // bridge, so the Watch-in section matches the
@@ -802,6 +831,15 @@ struct TitleDetailView: View {
     private func claimFocusOnHeading() {
         focus = .heading
         Announce.screenChanged(headingLabel)
+    }
+
+    /// Re-land the heading claim while the page is still
+    /// settling (2.7.2): the first three seconds after
+    /// it opens. Past that window he is already swiping,
+    /// and a claim would yank him back to the top.
+    private func reclaimFocusIfSettling() {
+        guard Date().timeIntervalSince(appearedAt) < 3 else { return }
+        claimFocusOnHeading()
     }
 
     private var adpText: String {
