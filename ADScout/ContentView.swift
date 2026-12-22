@@ -55,9 +55,18 @@ struct ContentView: View {
                 VaultNowPlayingView()
             }
         }
-        .safeAreaInset(edge: .bottom) {
+        // The mini player floats as an overlay above
+        // the tab bar (2.7.1), not in the bottom
+        // safe-area inset: the inset bar could swallow
+        // the tab bar's touches, leaving the tabs dead
+        // whenever something was loaded. An overlay only
+        // takes touches inside its own frame, and the
+        // bottom padding holds that frame clear of the
+        // tab strip.
+        .overlay(alignment: .bottom) {
             if player.current != nil && !player.showPlayer {
                 MiniPlayerBar()
+                    .padding(.bottom, 49)
             }
         }
         .task {
