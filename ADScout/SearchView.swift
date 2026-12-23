@@ -31,6 +31,9 @@ struct SearchView: View {
                         .accessibilityLabel("Search for a movie or show")
                         .onSubmit { runSearch() }
                     Button("Search") { runSearch() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.gold)
+                        .foregroundStyle(Theme.onGold)
                         .frame(minHeight: 44)
                         .padding(.horizontal, 8)
                         .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || isSearching)
@@ -84,22 +87,36 @@ struct SearchView: View {
                     } else {
                         ForEach(filteredResults) { item in
                             NavigationLink(value: item.ref) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .font(.headline)
-                                    Text(detailLine(item))
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                    if let badge = adBadge(item) {
-                                        Text(badge)
+                                // A poster thumb joins the row
+                                // (2.7) — decoration only; the
+                                // label below is word-for-word
+                                // the 2.6 one. The thumb wears
+                                // the AD badge when the cached
+                                // verdict already knows this
+                                // title has description, the
+                                // same fact the gold line states.
+                                HStack(alignment: .top, spacing: 12) {
+                                    PosterImage(path: item.posterPath, title: item.title,
+                                                width: 46, badge: adBadge(item) != nil,
+                                                placeholderText: .initials)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title)
+                                            .font(.headline)
+                                        Text(detailLine(item))
                                             .font(.subheadline)
                                             .foregroundStyle(.secondary)
-                                    }
-                                    if let overview = item.overview, !overview.isEmpty {
-                                        Text(overview)
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(dynamicTypeSize >= .accessibility1 ? 4 : 2)
+                                        if let badge = adBadge(item) {
+                                            Text(badge)
+                                                .font(.subheadline)
+                                                .fontWeight(.semibold)
+                                                .foregroundStyle(Theme.gold)
+                                        }
+                                        if let overview = item.overview, !overview.isEmpty {
+                                            Text(overview)
+                                                .font(.footnote)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(dynamicTypeSize >= .accessibility1 ? 4 : 2)
+                                        }
                                     }
                                 }
                             }
@@ -124,7 +141,9 @@ struct SearchView: View {
                     }
                 }
                 .listStyle(.plain)
+                .yapScreen()
             }
+            .background(Theme.midnight)
             .navigationTitle("Search")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

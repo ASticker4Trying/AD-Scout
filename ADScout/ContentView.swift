@@ -41,6 +41,10 @@ struct ContentView: View {
             .tabItem { Label("Library", systemImage: "arrow.down.circle") }
             .tag(4)
         }
+        // The tab bar sits on Surface, not system gray
+        // (2.7); the selected tab is gold via the app tint.
+        .toolbarBackground(Theme.surface, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
         // One player for the whole app (2.5): a single
         // sheet at the root instead of a push registered
         // inside every tab's stack — the pattern that
@@ -51,9 +55,18 @@ struct ContentView: View {
                 VaultNowPlayingView()
             }
         }
-        .safeAreaInset(edge: .bottom) {
+        // The mini player floats as an overlay above
+        // the tab bar (2.7.1), not in the bottom
+        // safe-area inset: the inset bar could swallow
+        // the tab bar's touches, leaving the tabs dead
+        // whenever something was loaded. An overlay only
+        // takes touches inside its own frame, and the
+        // bottom padding holds that frame clear of the
+        // tab strip.
+        .overlay(alignment: .bottom) {
             if player.current != nil && !player.showPlayer {
                 MiniPlayerBar()
+                    .padding(.bottom, 49)
             }
         }
         .task {
@@ -103,34 +116,42 @@ private struct MiniPlayerBar: View {
     @EnvironmentObject private var player: VaultPlayer
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button {
-                player.showPlayer = true
-            } label: {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(player.current?.episodeName ?? "")
-                        .font(.subheadline)
-                        .bold()
-                        .lineLimit(1)
-                    Text(player.current?.showTitle ?? "")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button {
+                    player.showPlayer = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(player.current?.episodeName ?? "")
+                            .font(.subheadline)
+                            .bold()
+                            .lineLimit(1)
+                        Text(player.current?.showTitle ?? "")
+                            .font(.caption)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
                 }
+                .accessibilityLabel("Now playing: \(player.current?.episodeName ?? ""), from \(player.current?.showTitle ?? ""). Open the player.")
+                Spacer()
+                Button {
+                    player.toggle()
+                } label: {
+                    Label(player.isPlaying ? "Pause" : "Play",
+                          systemImage: player.isPlaying ? "pause.fill" : "play.fill")
+                }
+                .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             }
-            .accessibilityLabel("Now playing: \(player.current?.episodeName ?? ""), from \(player.current?.showTitle ?? ""). Open the player.")
-            Spacer()
-            Button {
-                player.toggle()
-            } label: {
-                Label(player.isPlaying ? "Pause" : "Play",
-                      systemImage: player.isPlaying ? "pause.fill" : "play.fill")
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            // A hairline of progress along the bar's
+            // bottom edge (2.7) — decoration; the player
+            // screen speaks the position in words.
+            if player.duration > 0 {
+                GoldProgressBar(fraction: player.position / player.duration)
             }
-            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
+        .background(Theme.surface)
         .accessibilityAction(.magicTap) {
             player.toggle()
         }

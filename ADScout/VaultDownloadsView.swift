@@ -156,6 +156,19 @@ enum VaultQueueBuilder {
     }
 }
 
+/// Playback progress as a fraction (2.7), for the
+/// Library's decorative gold bars; nil when there is
+/// nothing meaningful to draw (not started, or no
+/// duration known). The words — progress text and time
+/// left — are spoken by the rows as before; this only
+/// paints.
+func vaultProgressFraction(store: ScoutStore, positionKey: String) -> Double? {
+    let duration = store.vaultDurations[positionKey] ?? 0
+    let position = store.vaultPosition(forKey: positionKey)
+    guard duration > 0, position > 5 else { return nil }
+    return min(position / duration, 1)
+}
+
 /// One show or movie in the Library (2.6): every
 /// downloaded item for the same title, on the phone and
 /// on the PC, grouped together.
@@ -316,6 +329,8 @@ struct VaultDownloadsView: View {
                 }
             }
 
+            browseByPlaceSection
+
             if !downloads.active.isEmpty {
                 Section("Downloading to this iPhone") {
                     ForEach(downloads.active) { entry in
@@ -355,6 +370,7 @@ struct VaultDownloadsView: View {
                 }
             }
         }
+        .yapScreen()
         .navigationTitle("Library")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -392,6 +408,65 @@ struct VaultDownloadsView: View {
         }
     }
 
+    /// Browse by place (2.7 nav): jump straight to one
+    /// device's downloads instead of wading the combined
+    /// list further down. The counts are group counts —
+    /// shows and movies — matching what the place pages
+    /// themselves show.
+    private var pcHubCount: Int {
+        vaultShowGroups(local: [], pc: pcItems).count
+    }
+
+    private var localHubCount: Int {
+        vaultShowGroups(local: store.vaultLocal, pc: []).count
+    }
+
+    private func hubCountText(_ count: Int) -> String {
+        count == 1 ? "1 show or movie" : "\(count) shows and movies"
+    }
+
+    private var pcHubSubtitle: String {
+        if pcHubCount > 0 { return hubCountText(pcHubCount) }
+        if pcFailed { return "Couldn't reach the PC" }
+        if !pcReached { return "Checking the PC…" }
+        return "Nothing on the PC yet"
+    }
+
+    private var localHubSubtitle: String {
+        localHubCount > 0 ? hubCountText(localHubCount) : "Nothing on this iPhone yet"
+    }
+
+    @ViewBuilder
+    private var browseByPlaceSection: some View {
+        Section("Browse by place") {
+            NavigationLink {
+                LibraryPlaceView(source: .pc)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("On my PC")
+                        .font(.headline)
+                    Text(pcHubSubtitle)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityLabel("On my PC. \(pcHubSubtitle).")
+
+            NavigationLink {
+                LibraryPlaceView(source: .local)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("On this iPhone")
+                        .font(.headline)
+                    Text(localHubSubtitle)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityLabel("On this iPhone. \(localHubSubtitle).")
+        }
+    }
+
     /// Continue Watching (2.6): in-progress and
     /// next-unwatched episodes across every download —
     /// and these rows play, they don't open a list.
@@ -407,11 +482,23 @@ struct VaultDownloadsView: View {
                         player.play(queue: entry.spot.queue, startingAt: entry.spot.index)
                         player.showPlayer = true
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(entry.spot.isResume ? "Resume" : "Play") \(playable.episodeName)")
-                            Text(detail)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                        // Poster thumb + gold progress bar
+                        // (2.7): the poster's artwork comes
+                        // from the cached verdict when there
+                        // is one; the bar paints the same
+                        // progress the detail line states.
+                        HStack(alignment: .top, spacing: 12) {
+                            PosterImage(path: store.cachedVerdict(tmdbId: playable.tmdbId, type: playable.mediaType)?.posterPath,
+                                        title: entry.group.title, width: 46, placeholderText: .initials)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(entry.spot.isResume ? "Resume" : "Play") \(playable.episodeName)")
+                                Text(detail)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                if let fraction = vaultProgressFraction(store: store, positionKey: playable.positionKey) {
+                                    GoldProgressBar(fraction: fraction)
+                                }
+                            }
                         }
                     }
                     .accessibilityLabel("\(entry.spot.isResume ? "Resume" : "Play") \(playable.episodeName). \(detail).")
@@ -432,12 +519,18 @@ struct VaultDownloadsView: View {
                     LibraryShowView(groupID: group.id, fallbackTitle: group.title,
                                     lastOpenedGroup: $lastOpenedGroup)
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(group.title)
-                            .font(.headline)
-                        Text(group.summaryLine)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                    // Poster thumb (2.7) beside the same
+                    // title and summary, in the same words.
+                    HStack(alignment: .top, spacing: 12) {
+                        PosterImage(path: store.cachedVerdict(tmdbId: group.tmdbId ?? 0, type: group.type)?.posterPath,
+                                    title: group.title, width: 46, placeholderText: .initials)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.title)
+                                .font(.headline)
+                            Text(group.summaryLine)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .accessibilityLabel("\(group.title). \(group.summaryLine).")
@@ -566,6 +659,7 @@ struct LibraryShowView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .yapScreen()
         .navigationTitle(group?.title ?? fallbackTitle)
         .task {
             while !Task.isCancelled {
@@ -591,11 +685,21 @@ struct LibraryShowView: View {
                     player.play(queue: spot.queue, startingAt: spot.index)
                     player.showPlayer = true
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(spot.isResume ? "Resume" : "Play") \(playable.episodeName)")
-                        Text(detail)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                    // Poster thumb + gold progress bar
+                    // (2.7), same dressing as the Library
+                    // front page's Continue rows.
+                    HStack(alignment: .top, spacing: 12) {
+                        PosterImage(path: store.cachedVerdict(tmdbId: playable.tmdbId, type: playable.mediaType)?.posterPath,
+                                    title: group.title, width: 46, placeholderText: .initials)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(spot.isResume ? "Resume" : "Play") \(playable.episodeName)")
+                            Text(detail)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            if let fraction = vaultProgressFraction(store: store, positionKey: playable.positionKey) {
+                                GoldProgressBar(fraction: fraction)
+                            }
+                        }
                     }
                 }
                 .accessibilityLabel("\(spot.isResume ? "Resume" : "Play") \(playable.episodeName). \(detail).")
@@ -697,6 +801,7 @@ struct LibrarySeasonView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .yapScreen()
         .navigationTitle(seasonNavTitle)
         .task {
             while !Task.isCancelled {
@@ -809,6 +914,11 @@ struct LibrarySeasonView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    // The gold bar paints the same
+                    // progress the detail line states (2.7).
+                    if let fraction = vaultProgressFraction(store: store, positionKey: progressKey) {
+                        GoldProgressBar(fraction: fraction)
+                    }
                     if watched {
                         Text("Watched")
                             .font(.footnote)
@@ -912,6 +1022,277 @@ struct LibrarySeasonView: View {
                 try? await store.client.vaultDelete(id: item.id)
                 dismiss()
             }
+        }
+    }
+}
+
+/// One place's downloads (2.7 nav): where a Library
+/// place page reads from — the PC, or this iPhone.
+enum LibraryPlace {
+    case pc
+    case local
+
+    var title: String {
+        switch self {
+        case .pc: return "On my PC"
+        case .local: return "On this iPhone"
+        }
+    }
+}
+
+/// A single place's Library page (2.7 nav): the PC's
+/// downloads or this iPhone's, on their own page —
+/// Movies first, then Shows, each subdivided A–Z so
+/// VoiceOver's Headings rotor can jump through a long
+/// list. A movie that is a single file plays straight
+/// from its row; everything else opens the same show
+/// page the front page uses.
+struct LibraryPlaceView: View {
+    @EnvironmentObject private var store: ScoutStore
+    @EnvironmentObject private var player: VaultPlayer
+    let source: LibraryPlace
+    @State private var pcItems: [VaultLibraryItem] = []
+    @State private var jobs: [VaultJob] = []
+    @State private var pcReached = false
+    @State private var pcFailed = false
+    @State private var lastOpenedGroup: String?
+    @AccessibilityFocusState private var focusedGroup: String?
+
+    private struct LetterBucket: Identifiable {
+        var letter: String
+        var groups: [VaultShowGroup]
+        var id: String { letter }
+    }
+
+    private var groups: [VaultShowGroup] {
+        switch source {
+        case .pc: return vaultShowGroups(local: [], pc: pcItems)
+        case .local: return vaultShowGroups(local: store.vaultLocal, pc: [])
+        }
+    }
+
+    private var movieGroups: [VaultShowGroup] { groups.filter { $0.type == "movie" } }
+    private var showGroups: [VaultShowGroup] { groups.filter { $0.type != "movie" } }
+
+    var body: some View {
+        List {
+            if groups.isEmpty {
+                Section {
+                    Text(emptyText)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if !movieGroups.isEmpty {
+                Section("Movies") {
+                    letterSections(movieGroups)
+                }
+            }
+            if !showGroups.isEmpty {
+                Section("Shows") {
+                    letterSections(showGroups)
+                }
+            }
+            if source == .pc && !pcItems.isEmpty {
+                Section {
+                    Button("Refresh the PC library") {
+                        Task { await refreshPC() }
+                    }
+                }
+            }
+        }
+        .yapScreen()
+        .navigationTitle(source.title)
+        .task {
+            // The PC page polls like the Library front
+            // page (2.5); the iPhone page reads the store
+            // live and needs no polling.
+            if source == .pc {
+                while !Task.isCancelled {
+                    await refreshPC()
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                }
+            }
+        }
+        .refreshable {
+            if source == .pc { await refreshPC() }
+        }
+        .onAppear {
+            // Back from a show: land on its row again,
+            // same as the front page.
+            if let lastOpenedGroup { focusedGroup = lastOpenedGroup }
+        }
+    }
+
+    private var emptyText: String {
+        switch source {
+        case .local:
+            return "Nothing downloaded yet. Open a title's Audio Vault page and download a season to this iPhone."
+        case .pc:
+            if pcFailed {
+                return "Couldn't reach the PC. Check it's on and awake, then pull down to try again."
+            }
+            if !pcReached {
+                return "Checking the PC…"
+            }
+            return "Nothing on the PC yet. Open a title's Audio Vault page and send a download to your PC."
+        }
+    }
+
+    /// One category (Movies or Shows) as A–Z sections:
+    /// the letter headers are what the Headings rotor
+    /// jumps between.
+    @ViewBuilder
+    private func letterSections(_ categoryGroups: [VaultShowGroup]) -> some View {
+        ForEach(letterBuckets(categoryGroups)) { bucket in
+            Section(bucket.letter) {
+                ForEach(bucket.groups) { group in
+                    groupRow(group)
+                }
+            }
+        }
+    }
+
+    private func letterBuckets(_ categoryGroups: [VaultShowGroup]) -> [LetterBucket] {
+        var buckets: [LetterBucket] = []
+        for group in categoryGroups {
+            let letter = letterKey(for: group.title)
+            if let ix = buckets.firstIndex(where: { $0.letter == letter }) {
+                buckets[ix].groups.append(group)
+            } else {
+                buckets.append(LetterBucket(letter: letter, groups: [group]))
+            }
+        }
+        return buckets
+    }
+
+    /// The A–Z bucket a title files under: its first
+    /// letter, diacritics folded ("É" files under "E");
+    /// anything that isn't a letter files under "#".
+    private func letterKey(for title: String) -> String {
+        guard let first = title.first else { return "#" }
+        let folded = String(first).uppercased()
+            .folding(options: .diacriticInsensitive, locale: nil)
+        guard let letter = folded.first, letter.isLetter else { return "#" }
+        return String(letter)
+    }
+
+    @ViewBuilder
+    private func groupRow(_ group: VaultShowGroup) -> some View {
+        if group.type == "movie" && isSinglePlayableMovie(group) {
+            moviePlayRow(group)
+        } else {
+            NavigationLink {
+                LibraryShowView(groupID: group.id, fallbackTitle: group.title,
+                                lastOpenedGroup: $lastOpenedGroup)
+            } label: {
+                groupRowLabel(group)
+            }
+            .accessibilityLabel("\(group.title). \(group.summaryLine).")
+            .accessibilityFocused($focusedGroup, equals: group.id)
+        }
+    }
+
+    /// The same row dressing as the front page's group
+    /// rows (2.7): poster thumb beside title + summary.
+    private func groupRowLabel(_ group: VaultShowGroup) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            PosterImage(path: store.cachedVerdict(tmdbId: group.tmdbId ?? 0, type: group.type)?.posterPath,
+                        title: group.title, width: 46, placeholderText: .initials)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(group.title)
+                    .font(.headline)
+                Text(group.summaryLine)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Exactly one item carrying exactly one file: a
+    /// movie like that plays straight from its row
+    /// instead of taking the show → season → episode
+    /// path meant for series.
+    private func isSinglePlayableMovie(_ group: VaultShowGroup) -> Bool {
+        let itemCount = group.localItems.count + group.pcItems.count
+        let episodeCount = group.localItems.reduce(0) { $0 + $1.episodes.count }
+            + group.pcItems.reduce(0) { $0 + $1.episodes.count }
+        return itemCount == 1 && episodeCount == 1
+    }
+
+    /// The direct-play movie row (2.7 nav): plays from
+    /// the resume spot when there is one, else from the
+    /// start — the front page's Continue Watching rows
+    /// are the pattern, label included.
+    @ViewBuilder
+    private func moviePlayRow(_ group: VaultShowGroup) -> some View {
+        let queues = VaultQueueBuilder.queues(store: store, local: group.localItems, pc: group.pcItems)
+        let spot = VaultQueueBuilder.resumeSpot(store: store, queues: queues)
+        let queue = spot?.queue ?? queues.first ?? []
+        let index = spot?.index ?? 0
+        if queue.indices.contains(index) {
+            let playable = queue[index]
+            let isResume = spot?.isResume ?? false
+            let detail = spot.map { VaultQueueBuilder.spotDetail($0) } ?? playable.showTitle
+            Button {
+                player.play(queue: queue, startingAt: index)
+                player.showPlayer = true
+            } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    PosterImage(path: store.cachedVerdict(tmdbId: group.tmdbId ?? 0, type: group.type)?.posterPath,
+                                title: group.title, width: 46, placeholderText: .initials)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(isResume ? "Resume" : "Play") \(playable.episodeName)")
+                        Text(detail)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        if let fraction = vaultProgressFraction(store: store, positionKey: playable.positionKey) {
+                            GoldProgressBar(fraction: fraction)
+                        }
+                    }
+                }
+            }
+            .accessibilityLabel("\(isResume ? "Resume" : "Play") \(playable.episodeName). \(detail).")
+        } else {
+            // The one file couldn't be turned into a
+            // playable queue (no stream URL) — fall back
+            // to the show page rather than a dead row.
+            NavigationLink {
+                LibraryShowView(groupID: group.id, fallbackTitle: group.title,
+                                lastOpenedGroup: $lastOpenedGroup)
+            } label: {
+                groupRowLabel(group)
+            }
+            .accessibilityLabel("\(group.title). \(group.summaryLine).")
+            .accessibilityFocused($focusedGroup, equals: group.id)
+        }
+    }
+
+    /// The front page's refresh, mirrored: library +
+    /// jobs, then the same position pruning. (The jobs
+    /// are listed on the front page, not here; fetching
+    /// them keeps this page's picture of the PC current
+    /// in the same way.)
+    private func refreshPC() async {
+        do {
+            let items = try await store.client.vaultLibrary()
+            pcItems = items
+            pcReached = true
+            pcFailed = false
+        } catch {
+            pcFailed = true
+        }
+        if let fetched = try? await store.client.vaultJobs() {
+            jobs = fetched
+        }
+        if pcReached {
+            var valid = Set<String>()
+            for item in store.vaultLocal {
+                for ep in item.episodes { valid.insert("local:\(item.id):\(ep.file)") }
+            }
+            for item in pcItems {
+                for ep in item.episodes { valid.insert("pc:\(item.id):\(ep.id)") }
+            }
+            store.pruneVaultPositions(validKeys: valid)
         }
     }
 }

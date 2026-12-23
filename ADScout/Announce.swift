@@ -16,10 +16,17 @@ enum Announce {
     /// Tell VoiceOver a new screen has taken over (2.6):
     /// the system-level "the screen changed" signal, so
     /// focus moves to the new page instead of lingering
-    /// on the covered one.
+    /// on the covered one. The argument is nil on
+    /// purpose (2.7.2): for .screenChanged, UIKit expects
+    /// an accessibility element or nil — a String is
+    /// neither, so the old version's text argument was
+    /// silently ignored and the notification did nothing
+    /// at all. With nil, VoiceOver moves to the view the
+    /// @AccessibilityFocusState names and speaks that
+    /// element's own label.
     static func screenChanged(_ message: String) {
         DispatchQueue.main.async {
-            UIAccessibility.post(notification: .screenChanged, argument: message)
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
         }
     }
 }

@@ -68,12 +68,20 @@ struct PopularView: View {
                 } else {
                     ForEach(currentItems) { item in
                         NavigationLink(value: item.ref(as: currentType)) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title)
-                                    .font(.headline)
-                                Text(detailLine(item))
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                            // Poster thumb with the AD badge
+                            // (2.7): this whole list is
+                            // AD-confirmed. Decoration only;
+                            // the spoken label is unchanged.
+                            HStack(alignment: .top, spacing: 12) {
+                                PosterImage(path: item.posterPath, title: item.title,
+                                            width: 46, badge: true, placeholderText: .initials)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .font(.headline)
+                                    Text(detailLine(item))
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                         .accessibilityLabel(accessibilityLine(item))
@@ -84,7 +92,9 @@ struct PopularView: View {
                 }
             }
             .listStyle(.plain)
+            .yapScreen()
         }
+        .background(Theme.midnight)
         .navigationTitle("Popular with AD")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { restoreRowFocus() }

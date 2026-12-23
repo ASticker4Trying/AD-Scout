@@ -9,7 +9,7 @@ enum NewlyFetchOutcome {
     case failed
 }
 
-/// All of AD Scout's state in one Codable JSON snapshot in
+/// All of Yapbuster's state in one Codable JSON snapshot in
 /// Documents, following the same pattern as Dot Coach:
 /// tolerant decoding, atomic writes, one file (adscout.json).
 final class ScoutStore: ObservableObject {
@@ -91,18 +91,16 @@ final class ScoutStore: ObservableObject {
     /// pops back (1.9).
     var lastOpenedTitleID: String?
 
-    static let defaultBridgeURL = "http://100.75.74.122:5032"
-    static let defaultBridgeKey = "67c5e6d4b682ec24c102"
+    static let defaultBridgeURL = ""
+    static let defaultBridgeKey = ""
     /// Whether background watchlist checks start out on.
-    /// Kita's build: on — his watchlist news is the point
-    /// of the app. (The public build defaults this off.)
-    static let defaultBackgroundChecks = true
+    /// Default off: the user turns them on in Settings.
+    static let defaultBackgroundChecks = false
     /// Titles seeded onto the watchlist by name on first
-    /// launch after the 1.6 update, resolved through the
-    /// normal search flow — no hardcoded ids, so a seed
-    /// can never point at the wrong title. (The public
-    /// build seeds nothing.)
-    static let seedTitles: [String] = ["Clayface"]
+    /// launch, resolved through the normal search flow —
+    /// no hardcoded ids, so a seed can never point at the
+    /// wrong title. Yapbuster seeds nothing.
+    static let seedTitles: [String] = []
 
     var client: BridgeClient {
         BridgeClient(baseURLString: bridgeURL, key: bridgeKey)
@@ -299,7 +297,7 @@ final class ScoutStore: ObservableObject {
     /// its task, and the app calls it when the scene moves
     /// to the background, so no write ever waits on the
     /// timer when the process may be suspended or killed.
-    private let saveQueue = DispatchQueue(label: "com.kita.adscout.snapshot-save")
+    private let saveQueue = DispatchQueue(label: "com.yapbuster.app.snapshot-save")
     /// Guarded by saveQueue.
     private var pendingSnapshot: Snapshot?
     /// Guarded by saveQueue.

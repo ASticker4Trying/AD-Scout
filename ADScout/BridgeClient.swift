@@ -6,7 +6,7 @@ enum BridgeError: Error {
     case unreachable
 }
 
-/// Talks to the AD Scout endpoints on Kita's PC bridge.
+/// Talks to the Yapbuster endpoints on the user's own bridge.
 /// Patient timeouts: the bridge sometimes has to fetch and
 /// parse slow listing sites, so nothing here is in a hurry.
 struct BridgeClient {

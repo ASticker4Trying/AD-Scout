@@ -20,7 +20,7 @@ struct WatchlistView: View {
         NavigationStack {
             List {
                 if store.watchlist.isEmpty {
-                    Text("Nothing on your watchlist yet. Open a title and tap “Add to watchlist” — AD Scout will keep an eye on it and flag it here and on Home when audio description shows up.")
+                    Text("Nothing on your watchlist yet. Open a title and tap “Add to watchlist” — Yapbuster will keep an eye on it and flag it here and on Home when audio description shows up.")
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("Your watchlist is empty.")
                 } else {
@@ -33,12 +33,21 @@ struct WatchlistView: View {
 
                     ForEach(shownWatchlist) { entry in
                         NavigationLink(value: entry.ref) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.title)
-                                    .font(.headline)
-                                Text(statusLine(entry))
-                                    .font(.subheadline)
-                                    .foregroundStyle(.primary)
+                            // Poster thumb (2.7), wearing the
+                            // AD badge when the stored verdict
+                            // found description — the same
+                            // fact the status line states.
+                            HStack(alignment: .top, spacing: 12) {
+                                PosterImage(path: entry.verdict?.posterPath, title: entry.title,
+                                            width: 46, badge: entry.verdict?.adp.status == "found",
+                                            placeholderText: .initials)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.title)
+                                        .font(.headline)
+                                    Text(statusLine(entry))
+                                        .font(.subheadline)
+                                        .foregroundStyle(.primary)
+                                }
                             }
                         }
                         .accessibilityLabel("\(entry.title). \(statusLine(entry)).")
@@ -49,6 +58,7 @@ struct WatchlistView: View {
                     }
                 }
             }
+            .yapScreen()
             .navigationTitle("Watchlist")
             .navigationDestination(for: TitleRef.self) { ref in
                 TitleDetailView(ref: ref)

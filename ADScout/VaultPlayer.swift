@@ -540,7 +540,7 @@ final class VaultPlayer: ObservableObject {
         // Next/previous track (2.2.2, remapped 2.2.3):
         // the AirPods double-squeeze arrives as
         // nextTrackCommand — 2.2 never registered it at
-        // all, which is why squeezing did nothing. Kita's
+        // all, which is why squeezing did nothing. The
         // mapping: double-squeeze = skip forward 30,
         // triple-squeeze = back 30 (NOT episode jumps —
         // episodes auto-advance at the end on their own,
@@ -605,7 +605,18 @@ struct VaultNowPlayingView: View {
     var body: some View {
         List {
             if let current = player.current {
+                // Artwork for the playing title (2.7), from
+                // the cached verdict when there is one —
+                // backdrop first, poster as fallback. A
+                // decorative card above the title rows;
+                // VoiceOver still meets the title first.
+                let artwork = store.cachedVerdict(tmdbId: current.tmdbId, type: current.mediaType)
                 Section {
+                    PosterImage(path: artwork?.backdropPath ?? artwork?.posterPath,
+                                title: current.showTitle, aspect: 16.0 / 9.0)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     Text(current.showTitle)
                         .font(.headline)
                     Text(current.episodeName)
@@ -630,6 +641,7 @@ struct VaultNowPlayingView: View {
                             in: 0...player.duration,
                             step: min(30, player.duration / 4)
                         )
+                        .tint(Theme.gold)
                         .accessibilityLabel("Position")
                     }
                 }
@@ -649,9 +661,27 @@ struct VaultNowPlayingView: View {
                     Button {
                         player.toggle()
                     } label: {
-                        Label(player.isPlaying ? "Pause" : "Play",
-                              systemImage: player.isPlaying ? "pause.fill" : "play.fill")
+                        // The gold disc (2.7): the same
+                        // button in the same place in the
+                        // transport section — its face is
+                        // now a big Marquee Gold disc, and
+                        // the spoken label is pinned to the
+                        // same word it had as a Label.
+                        HStack {
+                            Spacer()
+                            ZStack {
+                                Circle()
+                                    .fill(Theme.gold)
+                                    .frame(width: 56, height: 56)
+                                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.title2)
+                                    .foregroundStyle(Theme.onGold)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
                     }
+                    .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                     Button {
                         player.skip(by: Double(store.skipSeconds))
                     } label: {
@@ -735,6 +765,7 @@ struct VaultNowPlayingView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .yapScreen()
         .navigationTitle("Now playing")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityAction(.magicTap) {

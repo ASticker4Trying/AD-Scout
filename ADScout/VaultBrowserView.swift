@@ -146,7 +146,7 @@ final class VaultBrowserModel: ObservableObject {
             return
         }
         if pendingDownload == nil {
-            statusText = "Tap the download on the page, and AD Scout will ask where to save it."
+            statusText = "Tap the download on the page, and Yapbuster will ask where to save it."
         }
     }
 

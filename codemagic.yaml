@@ -1,6 +1,6 @@
 workflows:
-  build-ad-scout-ipa:
-    name: Build AD Scout IPA (unsigned)
+  build-yapbuster-ipa:
+    name: Build Yapbuster IPA (unsigned)
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -26,16 +26,16 @@ workflows:
             build
       - name: Package the IPA
         script: |
-          APP_PATH="DerivedData/Build/Products/Release-iphoneos/ADScout.app"
+          APP_PATH="DerivedData/Build/Products/Release-iphoneos/Yapbuster.app"
           if [ ! -d "$APP_PATH" ]; then
             echo "Built app not found at $APP_PATH"
             find DerivedData -name "*.app" -maxdepth 6
             exit 1
           fi
-          rm -rf Payload ADScout.ipa
+          rm -rf Payload Yapbuster.ipa
           mkdir Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry ADScout.ipa Payload
-          ls -lh ADScout.ipa
+          zip -qry Yapbuster.ipa Payload
+          ls -lh Yapbuster.ipa
     artifacts:
-      - ADScout.ipa
+      - Yapbuster.ipa
