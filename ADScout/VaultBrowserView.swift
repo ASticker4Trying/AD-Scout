@@ -55,6 +55,11 @@ struct VaultBrowserView: View {
         .task {
             model.attach(store: store, context: context, startURL: startURL)
         }
+        .alert("Vault sign-in needed", isPresented: $model.showSignInAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Sign in again in the Vault browser first, then try again.")
+        }
         .confirmationDialog(
             "Save this Audio Vault download?",
             isPresented: Binding(
@@ -67,6 +72,13 @@ struct VaultBrowserView: View {
                 if let url = model.pendingDownload {
                     let context = context
                     Task {
+                        // Session check first (2.7.3):
+                        // a dead vault session stops the
+                        // download before it starts.
+                        guard await model.vaultSessionOK() else {
+                            model.showSignInAlert = true
+                            return
+                        }
                         let cookie = await model.cookieHeader()
                         downloads.start(url: url, cookie: cookie, context: context, store: store)
                         // The download center owns it now —
@@ -97,6 +109,10 @@ struct VaultBrowserView: View {
 final class VaultBrowserModel: ObservableObject {
     @Published var statusText = "Loading the Audio Vault page…"
     @Published var pendingDownload: URL?
+    /// Set when the pre-send session check (2.7.3) finds
+    /// a dead vault session; the view shows the sign-in
+    /// alert and the send/download never starts.
+    @Published var showSignInAlert = false
 
     private(set) var webView: WKWebView?
     private var store: ScoutStore?
@@ -165,11 +181,33 @@ final class VaultBrowserModel: ObservableObject {
             .joined(separator: "; ")
     }
 
+    /// The vault session check (2.7.3), run before any
+    /// vault send or download starts — including each
+    /// season of a multi-season run, so a session that
+    /// expires mid-batch stops the next send instead of
+    /// failing it silently (the Friends Seasons 7–10
+    /// failure, 2026-12-21). The session counts as alive
+    /// only when the web view still holds a vault cookie
+    /// AND the bridge answers its vault-library ping.
+    func vaultSessionOK() async -> Bool {
+        guard let store else { return false }
+        let cookie = await cookieHeader()
+        guard !cookie.isEmpty else { return false }
+        return await store.client.vaultSessionAlive()
+    }
+
     /// Sends the download to the PC bridge. Returns
     /// true when the bridge accepted it, so the view
     /// can close the vault page (2.5).
     func sendToPC(url: URL) async -> Bool {
         guard let store, let context else { return false }
+        // Session check first (2.7.3): stop before
+        // starting when the vault session is dead.
+        guard await vaultSessionOK() else {
+            showSignInAlert = true
+            statusText = "Vault sign-in needed. Sign in again, then try again."
+            return false
+        }
         statusText = "Sending to your PC…"
         let cookie = await cookieHeader()
         do {

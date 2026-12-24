@@ -149,8 +149,8 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("Yapbuster 2.7.2 (build 24)")
-                        .accessibilityLabel("Yapbuster version 2.7.2, build 24")
+                    Text("Yapbuster 2.7.3 (build 25)")
+                        .accessibilityLabel("Yapbuster version 2.7.3, build 25")
                 } header: {
                     Text("About")
                 }

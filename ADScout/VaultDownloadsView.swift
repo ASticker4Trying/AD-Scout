@@ -241,6 +241,70 @@ func vaultShowGroups(local: [VaultLocalItem], pc: [VaultLibraryItem]) -> [VaultS
         .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
 }
 
+/// The "new described episode" badge (2.7.3): a small
+/// gold pill beside a Library show's title. Decoration
+/// for sighted eyes — VoiceOver gets the same fact from
+/// the row's accessibility label, so the badge itself is
+/// hidden from it.
+struct NewDescribedBadge: View {
+    var body: some View {
+        Text("New described episode")
+            .font(.caption)
+            .fontWeight(.bold)
+            .foregroundStyle(Theme.onGold)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Theme.gold, in: Capsule())
+            .accessibilityHidden(true)
+    }
+}
+
+/// Which Library shows have a newly described episode
+/// available (2.7.3), via the bridge's
+/// /adscout/show-updates: a show counts when the latest
+/// aired episode it reports is beyond the episodes of
+/// that show already in the Library (a later season, or
+/// a later episode of the newest downloaded season).
+/// Any failure returns an empty set — no badge, no error.
+func libraryShowsWithNewDescribedEpisodes(client: BridgeClient,
+                                          groups: [VaultShowGroup]) async -> Set<Int> {
+    let shows = groups.filter { $0.type == "tv" }
+        .compactMap { group -> (group: VaultShowGroup, tmdbId: Int)? in
+            guard let tmdbId = group.tmdbId, tmdbId > 0 else { return nil }
+            return (group, tmdbId)
+        }
+    guard !shows.isEmpty,
+          let updates = try? await client.showUpdates(ids: shows.map { $0.tmdbId })
+    else { return [] }
+    var found: Set<Int> = []
+    for update in updates {
+        guard let entry = shows.first(where: { $0.tmdbId == update.tmdbId }),
+              let lastSeason = update.lastSeason,
+              let lastEpisode = update.lastEpisode else { continue }
+        let seasons = entry.group.localItems.compactMap { $0.season }
+            + entry.group.pcItems.compactMap { $0.season }
+        guard let newestDownloaded = seasons.max() else { continue }
+        if lastSeason > newestDownloaded {
+            found.insert(update.tmdbId)
+            continue
+        }
+        guard lastSeason == newestDownloaded else { continue }
+        var haveEpisode = 0
+        for item in entry.group.localItems where item.season == lastSeason {
+            for (ix, ep) in item.episodes.enumerated() {
+                haveEpisode = max(haveEpisode, VaultQueueBuilder.episodeNumber(name: ep.name, fallback: ix + 1))
+            }
+        }
+        for item in entry.group.pcItems where item.season == lastSeason {
+            for (ix, ep) in item.episodes.enumerated() {
+                haveEpisode = max(haveEpisode, VaultQueueBuilder.episodeNumber(name: ep.name, fallback: ix + 1))
+            }
+        }
+        if lastEpisode > haveEpisode { found.insert(update.tmdbId) }
+    }
+    return found
+}
+
 /// One downloaded item inside a show (2.6): a season on
 /// one device, or a movie version.
 struct VaultSeasonEntry: Identifiable {
@@ -296,6 +360,10 @@ struct VaultDownloadsView: View {
     @State private var libraryQuery = ""
     @State private var retryJob: VaultJob?
     @State private var lastOpenedGroup: String?
+    /// Shows with a newly described episode available
+    /// (2.7.3), by TMDB id; fetched in the background
+    /// when the Library loads. Empty on any failure.
+    @State private var newDescribedShowIds: Set<Int> = []
     @AccessibilityFocusState private var focusedGroup: String?
 
     private struct ContinueEntry: Identifiable {
@@ -382,6 +450,14 @@ struct VaultDownloadsView: View {
             }
         }
         .task {
+            // New-described badges (2.7.3): fetched in
+            // the background — the Library never waits
+            // on this, and a failed fetch just leaves
+            // every badge off.
+            Task {
+                newDescribedShowIds = await libraryShowsWithNewDescribedEpisodes(
+                    client: store.client, groups: groups)
+            }
             // Live while he's looking at it (2.5): a PC
             // download landing shows up on its own.
             while !Task.isCancelled {
@@ -525,15 +601,20 @@ struct VaultDownloadsView: View {
                         PosterImage(path: store.cachedVerdict(tmdbId: group.tmdbId ?? 0, type: group.type)?.posterPath,
                                     title: group.title, width: 46, placeholderText: .initials)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(group.title)
-                                .font(.headline)
+                            HStack(spacing: 6) {
+                                Text(group.title)
+                                    .font(.headline)
+                                if let tmdbId = group.tmdbId, newDescribedShowIds.contains(tmdbId) {
+                                    NewDescribedBadge()
+                                }
+                            }
                             Text(group.summaryLine)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
-                .accessibilityLabel("\(group.title). \(group.summaryLine).")
+                .accessibilityLabel("\(group.title). \(group.summaryLine)." + ((group.tmdbId.map { newDescribedShowIds.contains($0) } ?? false) ? " New described episode available." : ""))
                 .accessibilityFocused($focusedGroup, equals: group.id)
             }
             if !pcItems.isEmpty || !store.vaultLocal.isEmpty {
@@ -1056,6 +1137,10 @@ struct LibraryPlaceView: View {
     @State private var pcReached = false
     @State private var pcFailed = false
     @State private var lastOpenedGroup: String?
+    /// Shows with a newly described episode available
+    /// (2.7.3), by TMDB id; background fetch, silent on
+    /// failure — same as the Library front page.
+    @State private var newDescribedShowIds: Set<Int> = []
     @AccessibilityFocusState private var focusedGroup: String?
 
     private struct LetterBucket: Identifiable {
@@ -1103,6 +1188,12 @@ struct LibraryPlaceView: View {
         .yapScreen()
         .navigationTitle(source.title)
         .task {
+            // New-described badges (2.7.3), background
+            // fetch — never blocks this page.
+            Task {
+                newDescribedShowIds = await libraryShowsWithNewDescribedEpisodes(
+                    client: store.client, groups: groups)
+            }
             // The PC page polls like the Library front
             // page (2.5); the iPhone page reads the store
             // live and needs no polling.
@@ -1187,7 +1278,7 @@ struct LibraryPlaceView: View {
             } label: {
                 groupRowLabel(group)
             }
-            .accessibilityLabel("\(group.title). \(group.summaryLine).")
+            .accessibilityLabel("\(group.title). \(group.summaryLine)." + ((group.tmdbId.map { newDescribedShowIds.contains($0) } ?? false) ? " New described episode available." : ""))
             .accessibilityFocused($focusedGroup, equals: group.id)
         }
     }
@@ -1199,8 +1290,13 @@ struct LibraryPlaceView: View {
             PosterImage(path: store.cachedVerdict(tmdbId: group.tmdbId ?? 0, type: group.type)?.posterPath,
                         title: group.title, width: 46, placeholderText: .initials)
             VStack(alignment: .leading, spacing: 2) {
-                Text(group.title)
-                    .font(.headline)
+                HStack(spacing: 6) {
+                    Text(group.title)
+                        .font(.headline)
+                    if let tmdbId = group.tmdbId, newDescribedShowIds.contains(tmdbId) {
+                        NewDescribedBadge()
+                    }
+                }
                 Text(group.summaryLine)
                     .font(.footnote)
                     .foregroundStyle(.secondary)

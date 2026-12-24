@@ -122,6 +122,20 @@ struct BridgeClient {
         return response.items
     }
 
+    /// Vault session check (2.7.3): pings the bridge's
+    /// vault-library endpoint before a vault send or
+    /// download starts. False means the bridge could not
+    /// answer for the vault — the session is treated as
+    /// dead and the operation must not start.
+    func vaultSessionAlive() async -> Bool {
+        do {
+            _ = try await vaultLibrary()
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// AD-confirmed recommendations for a title (2.4).
     func recommendations(tmdbId: Int, type: String) async throws -> [RecommendationItem] {
         let response: RecommendationsResponse = try await get(
