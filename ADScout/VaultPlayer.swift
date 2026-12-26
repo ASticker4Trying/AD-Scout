@@ -35,7 +35,8 @@ struct VaultPlayable: Identifiable {
 /// The Audio Vault player (2.2): AVPlayer with background
 /// audio, lock-screen info and remote commands, per-episode
 /// resume, speed control and 30-second skips. One queue —
-/// the episodes of one downloaded item — with auto-advance.
+/// a title's downloaded episodes across all its seasons
+/// (2.7.4) — with auto-advance.
 @MainActor
 final class VaultPlayer: ObservableObject {
     @Published var queue: [VaultPlayable] = []
@@ -63,6 +64,28 @@ final class VaultPlayer: ObservableObject {
     @Published var sleepAtEpisodeEnd = false
     private var sleepTask: Task<Void, Never>?
     private var wasInterrupted = false
+    /// Set when he taps pause during an interruption
+    /// (2.7.4): the interruption-end handler then leaves
+    /// playback stopped instead of resuming it.
+    private var userPausedDuringInterruption = false
+    /// Load-failure retries (2.7.4): which episode is
+    /// failing and how many retries it has used up.
+    private var failedKey: String?
+    private var failedCount = 0
+    private var retryTask: Task<Void, Never>?
+    /// Stall recovery (2.7.4), keyed to the episode it
+    /// belongs to, so a reload of the same episode keeps
+    /// its "already reloaded once" memory and can't loop.
+    private var stallKey: String?
+    private var stallAttempted = false
+    private var stallReloaded = false
+    private var stallAttemptAt: Date?
+    private var lastProgressAt = Date()
+    private var lastProgressPosition: Double = 0
+    private var stallObserver: NSObjectProtocol?
+    /// The binge countdown's silent keep-alive player
+    /// (2.7.4) — see startCountdownAudio().
+    private var countdownPlayer: AVPlayer?
 
     weak var store: ScoutStore?
 
@@ -87,20 +110,51 @@ final class VaultPlayer: ObservableObject {
                 guard let self else { return }
                 switch type {
                 case .began:
+                    AppLog.post("interruption began", store: self.store)
                     if self.isPlaying {
                         self.wasInterrupted = true
+                        self.userPausedDuringInterruption = false
                         self.isPlaying = false
                         self.savePosition()
                         self.updateNowPlaying()
                     }
                 case .ended:
                     let shouldResume = optionsRaw & AVAudioSession.InterruptionOptions.shouldResume.rawValue != 0
-                    if self.wasInterrupted && shouldResume {
+                    AppLog.post("interruption ended (shouldResume: \(shouldResume))", store: self.store)
+                    if self.wasInterrupted {
+                        // Resume (2.7.4) whenever he was
+                        // listening when the interruption
+                        // hit — the system's shouldResume
+                        // hint alone used to leave playback
+                        // stopped after calls and Siri. The
+                        // one exception: he paused during
+                        // the interruption itself.
+                        if self.userPausedDuringInterruption {
+                            AppLog.post("interruption: not resuming, he paused during it", store: self.store)
+                        } else {
+                            self.reactivateSession(context: "interruption resume")
+                            self.player?.rate = self.rate
+                            self.isPlaying = true
+                            self.updateNowPlaying()
+                            AppLog.post("interruption: resumed", store: self.store)
+                        }
+                    } else if self.autoAdvanceIn != nil {
+                        // The interruption silenced the
+                        // countdown's keep-alive audio:
+                        // restart it so the pending advance
+                        // still completes on time.
+                        self.startCountdownAudio()
+                        AppLog.post("interruption: countdown audio restarted", store: self.store)
+                    } else if self.isPlaying, self.player?.timeControlStatus == .paused {
+                        // An advance fired mid-interruption
+                        // and its episode loaded but stayed
+                        // silent: start it now.
+                        self.reactivateSession(context: "interruption resume")
                         self.player?.rate = self.rate
-                        self.isPlaying = true
-                        self.updateNowPlaying()
+                        AppLog.post("interruption: started the episode loaded during it", store: self.store)
                     }
                     self.wasInterrupted = false
+                    self.userPausedDuringInterruption = false
                 @unknown default:
                     break
                 }
@@ -119,6 +173,17 @@ final class VaultPlayer: ObservableObject {
                 self.updateNowPlaying()
                 Announce.post("Paused — your headphones disconnected.")
             }
+        }
+    }
+
+    /// Re-activate the audio session after an
+    /// interruption or a stall (2.7.4). Failures are
+    /// logged, never swallowed.
+    private func reactivateSession(context: String) {
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            AppLog.post("audio session error on \(context): \(error.localizedDescription)", store: store)
         }
     }
 
@@ -220,6 +285,11 @@ final class VaultPlayer: ObservableObject {
     private func startCurrent(autoplay: Bool = true) {
         guard let playable = current else { return }
         cancelAutoAdvance()
+        // A fresh start supersedes any pending load
+        // retry (2.7.4); the retry closure nils the task
+        // before calling this, so its own start survives.
+        retryTask?.cancel()
+        retryTask = nil
         // This show's remembered speed (2.4), else
         // his default speed (2.5).
         if let key = playable.rateKey, let saved = store?.vaultRate(forKey: key) {
@@ -232,13 +302,16 @@ final class VaultPlayer: ObservableObject {
         store?.setVaultSession(VaultSession(items: queue.map { VaultSessionItem($0) }, index: index))
         // A local episode whose file isn't there (deleted
         // under us, a half-finished unpack) must say so —
-        // not hand AVPlayer a dead URL (2.2.1).
+        // not hand AVPlayer a dead URL (2.2.1). Since
+        // 2.7.4 it goes through the same failure path as
+        // a failed load: no retries (the file won't come
+        // back), but a skip to the next episode when the
+        // queue has one.
         if playable.url.isFileURL,
            !FileManager.default.fileExists(atPath: playable.url.path) {
-            lastError = "That episode's file isn't on this iPhone anymore."
-            isPlaying = false
-            Announce.post(lastError!)
-            AppLog.post("play failed, file missing: \(playable.positionKey)", store: store)
+            handleLoadFailure(rawError: "file missing",
+                              stopText: "That episode's file isn't on this iPhone anymore.",
+                              key: playable.positionKey, retryable: false)
             return
         }
         lastError = nil
@@ -257,11 +330,29 @@ final class VaultPlayer: ObservableObject {
         position = 0
         duration = 0
         lastSavedPosition = -100
+        // Stall bookkeeping for the new item (2.7.4): a
+        // different episode starts clean; a reload of
+        // the SAME episode (stall recovery) keeps its
+        // already-reloaded flag so recovery can't loop.
+        if stallKey != playable.positionKey {
+            stallKey = playable.positionKey
+            stallReloaded = false
+        }
+        stallAttempted = false
+        stallAttemptAt = nil
+        lastProgressAt = Date()
+        lastProgressPosition = 0
 
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
-        } catch { /* playback still works foreground-only */ }
+        } catch {
+            // Playback may still work in the foreground,
+            // but the failure is logged now (2.7.4) — a
+            // session that never activated is exactly how
+            // background playback silently dies.
+            AppLog.post("audio session error at start: \(error.localizedDescription)", store: store)
+        }
 
         // Resume where he left off, unless he finished it.
         let saved = store?.vaultPosition(forKey: playable.positionKey) ?? 0
@@ -270,6 +361,7 @@ final class VaultPlayer: ObservableObject {
             av.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
             position = saved
         }
+        lastProgressPosition = position
 
         timeObserver = av.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -287,23 +379,39 @@ final class VaultPlayer: ObservableObject {
                 if abs(self.position - self.lastSavedPosition) > 5 {
                     self.savePosition()
                 }
+                self.watchStallProgress()
             }
         }
+        let itemKey = playable.positionKey
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
-            guard observed.status == .failed else { return }
-            let message = observed.error?.localizedDescription ?? "unknown error"
             Task { @MainActor in
                 guard let self else { return }
-                self.lastError = "That episode couldn't be played: \(message)"
-                self.isPlaying = false
-                Announce.post(self.lastError!)
-                AppLog.post("item failed \(self.current?.positionKey ?? "?"): \(message)", store: self.store)
+                if observed.status == .readyToPlay {
+                    // A retry that made it: clear the
+                    // failure count for this episode.
+                    if self.failedKey == itemKey {
+                        self.failedKey = nil
+                        self.failedCount = 0
+                    }
+                    return
+                }
+                guard observed.status == .failed,
+                      self.current?.positionKey == itemKey else { return }
+                let message = observed.error?.localizedDescription ?? "unknown error"
+                self.handleLoadFailure(rawError: message,
+                                       stopText: "That episode couldn't be played: \(message)",
+                                       key: itemKey, retryable: true)
             }
         }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.itemEnded() }
+        }
+        stallObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.noteStall(reason: "notification") }
         }
         installRemoteCommands()
         if autoplay {
@@ -338,6 +446,7 @@ final class VaultPlayer: ObservableObject {
     }
 
     private func itemEnded() {
+        AppLog.post("episode ended: \(current?.positionKey ?? "?")", store: store)
         if let key = current?.positionKey, duration > 0 {
             store?.setVaultPosition(duration, forKey: key)
         }
@@ -353,12 +462,17 @@ final class VaultPlayer: ObservableObject {
             isPlaying = false
             updateNowPlaying()
             Announce.post("Finished.")
+            AppLog.post("advance: at end of queue", store: store)
         }
     }
 
     /// Netflix-style beat between episodes (2.4): five
     /// seconds, announced, cancellable from the player
-    /// screen, the remote, or any seek.
+    /// screen, the remote, or any seek. Since 2.7.4 a
+    /// silent file plays through the gap (see
+    /// startCountdownAudio), so the countdown completes
+    /// with the phone locked instead of being suspended
+    /// mid-beat.
     private func beginAutoAdvance() {
         guard hasNext else { return }
         let seconds = store?.countdownSeconds ?? 5
@@ -371,6 +485,8 @@ final class VaultPlayer: ObservableObject {
         autoAdvanceIn = seconds
         updateNowPlaying()
         Announce.post("Finished. Next episode, \(nextUpName ?? ""), in \(seconds) seconds.")
+        AppLog.post("countdown started: \(seconds)s to \(queue[index + 1].positionKey)", store: store)
+        startCountdownAudio()
         countdownTask = Task { @MainActor in
             var left = seconds
             while left > 0 {
@@ -380,28 +496,216 @@ final class VaultPlayer: ObservableObject {
                 autoAdvanceIn = left > 0 ? left : nil
             }
             if Task.isCancelled { return }
-            advanceToNext()
+            AppLog.post("countdown finished", store: self.store)
+            self.advanceToNext()
         }
     }
 
     func cancelAutoAdvance() {
+        let wasCounting = countdownTask != nil || autoAdvanceIn != nil
         countdownTask?.cancel()
         countdownTask = nil
         autoAdvanceIn = nil
         nextUpName = nil
+        stopCountdownAudio()
+        if wasCounting {
+            AppLog.post("countdown cancelled", store: store)
+        }
     }
 
     private func advanceToNext() {
+        let from = current
         autoAdvanceIn = nil
         nextUpName = nil
+        countdownTask = nil
         index += 1
+        if let from, let to = current {
+            if let a = from.season, let b = to.season, a != b {
+                AppLog.post("advance: episode \(index + 1) of \(queue.count), crossed into season \(b)", store: store)
+            } else {
+                AppLog.post("advance: episode \(index + 1) of \(queue.count)", store: store)
+            }
+        }
         startCurrent()
     }
 
+    /// The countdown's keep-alive (2.7.4). The old
+    /// countdown was a silent Task.sleep with nothing
+    /// rendering: with the phone locked, iOS could
+    /// suspend the app mid-gap and the next episode
+    /// simply never started. Now a silent file plays
+    /// through the gap on its own player — an app that
+    /// is rendering audio (even silence) under the audio
+    /// background mode is not suspended, so the
+    /// countdown runs to completion and the advance
+    /// fires on time, locked or not. The file is 30
+    /// seconds, longer than the longest countdown (10).
+    private func startCountdownAudio() {
+        stopCountdownAudio()
+        guard let url = Self.silenceURL() else { return }
+        let silent = AVPlayer(playerItem: AVPlayerItem(url: url))
+        countdownPlayer = silent
+        silent.play()
+    }
+
+    private func stopCountdownAudio() {
+        countdownPlayer?.pause()
+        countdownPlayer = nil
+    }
+
+    /// A 30-second silent WAV in the caches folder,
+    /// generated once (8 kHz mono PCM — silence is
+    /// silence at any sample rate, and the file stays
+    /// under half a megabyte).
+    private static func silenceURL() -> URL? {
+        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("countdown-silence.wav")
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        let sampleRate: UInt32 = 8000
+        let frames: UInt32 = sampleRate * 30
+        let dataSize: UInt32 = frames * 2
+        var bytes: [UInt8] = []
+        func addText(_ s: String) { bytes.append(contentsOf: s.utf8) }
+        func addU32(_ v: UInt32) {
+            bytes.append(contentsOf: [UInt8(v & 0xff), UInt8((v >> 8) & 0xff),
+                                      UInt8((v >> 16) & 0xff), UInt8((v >> 24) & 0xff)])
+        }
+        func addU16(_ v: UInt16) {
+            bytes.append(contentsOf: [UInt8(v & 0xff), UInt8((v >> 8) & 0xff)])
+        }
+        addText("RIFF"); addU32(36 + dataSize); addText("WAVE")
+        addText("fmt "); addU32(16); addU16(1); addU16(1)
+        addU32(sampleRate); addU32(sampleRate * 2); addU16(2); addU16(16)
+        addText("data"); addU32(dataSize)
+        var data = Data(bytes)
+        data.append(Data(count: Int(dataSize)))
+        try? data.write(to: url)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// A load failure (2.7.4): retry the same episode a
+    /// couple of times with short pauses (a PC waking
+    /// up, a Wi-Fi blip); if it still won't load and a
+    /// later episode exists, skip to it and say so;
+    /// stop only when nothing playable remains. Every
+    /// attempt and outcome is logged.
+    private func handleLoadFailure(rawError: String, stopText: String, key: String, retryable: Bool) {
+        AppLog.post("item failed \(key): \(rawError)", store: store)
+        if failedKey != key {
+            failedKey = key
+            failedCount = 0
+        }
+        let maxRetries = retryable ? 2 : 0
+        if failedCount < maxRetries {
+            failedCount += 1
+            let attempt = failedCount
+            let delay = attempt * 2
+            isPlaying = false
+            updateNowPlaying()
+            AppLog.post("retry \(attempt) for \(key) in \(delay)s", store: store)
+            retryTask?.cancel()
+            retryTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
+                if Task.isCancelled { return }
+                self.retryTask = nil
+                guard self.current?.positionKey == key else { return }
+                AppLog.post("retrying \(key) (attempt \(attempt))", store: self.store)
+                self.startCurrent()
+            }
+            return
+        }
+        failedKey = nil
+        failedCount = 0
+        if hasNext {
+            Announce.post("That episode wouldn't load. Skipping to the next one.")
+            AppLog.post("skipping \(key) after failures", store: store)
+            index += 1
+            startCurrent()
+        } else {
+            lastError = stopText
+            isPlaying = false
+            Announce.post(lastError!)
+            updateNowPlaying()
+        }
+    }
+
+    /// Playback stalled (2.7.4): log it and try the
+    /// cheap fix first — re-activate the session and
+    /// re-apply the rate. The watchdog below escalates
+    /// to a reload if that doesn't take.
+    private func noteStall(reason: String) {
+        guard let key = current?.positionKey, isPlaying else { return }
+        if stallKey != key {
+            stallKey = key
+            stallAttempted = false
+            stallReloaded = false
+        }
+        AppLog.post("stall (\(reason)): \(key)", store: store)
+        if !stallAttempted {
+            stallAttempted = true
+            stallAttemptAt = Date()
+            reactivateSession(context: "stall recovery")
+            player?.rate = rate
+            AppLog.post("stall recovery attempted: \(key)", store: store)
+        }
+    }
+
+    /// Stall watchdog (2.7.4), ticked by the periodic
+    /// time observer: while he means to be playing,
+    /// forward motion resets the clock and closes out
+    /// any stall; ten seconds without motion is a
+    /// stall; ten more after a failed cheap recovery
+    /// earns ONE reload of the current episode at its
+    /// saved position.
+    private func watchStallProgress() {
+        guard let key = current?.positionKey else { return }
+        if position > lastProgressPosition + 0.25 {
+            if stallAttempted {
+                AppLog.post("stall recovered: \(key)", store: store)
+            }
+            stallAttempted = false
+            stallReloaded = false
+            stallAttemptAt = nil
+            lastProgressPosition = position
+            lastProgressAt = Date()
+            return
+        }
+        guard isPlaying, player?.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+        if !stallAttempted {
+            if Date().timeIntervalSince(lastProgressAt) > 10 {
+                noteStall(reason: "watchdog")
+            }
+        } else if !stallReloaded, let attemptAt = stallAttemptAt,
+                  Date().timeIntervalSince(attemptAt) > 10 {
+            stallReloaded = true
+            AppLog.post("stall: reloading \(key)", store: store)
+            savePosition()
+            startCurrent()
+        }
+    }
+
     func toggle() {
+        if wasInterrupted {
+            // A tap while a call or Siri still holds the
+            // audio session (2.7.4): his way of saying
+            // "stay paused" — the interruption-end
+            // handler honors it instead of resuming.
+            userPausedDuringInterruption = true
+            AppLog.post("interruption: he paused during it", store: store)
+            return
+        }
         if autoAdvanceIn != nil {
             cancelAutoAdvance()
             advanceToNext()
+            return
+        }
+        if retryTask != nil {
+            // A load retry is counting down: a tap means
+            // "try again now" (2.7.4).
+            retryTask?.cancel()
+            retryTask = nil
+            failedCount = 0
+            startCurrent()
             return
         }
         guard let av = player else { return }
@@ -479,6 +783,8 @@ final class VaultPlayer: ObservableObject {
 
     func stop() {
         cancelAutoAdvance()
+        retryTask?.cancel()
+        retryTask = nil
         cancelSleepTimer()
         store?.setVaultSession(nil)
         savePosition()
@@ -508,6 +814,10 @@ final class VaultPlayer: ObservableObject {
             NotificationCenter.default.removeObserver(endObserver)
         }
         endObserver = nil
+        if let stallObserver {
+            NotificationCenter.default.removeObserver(stallObserver)
+        }
+        stallObserver = nil
         player?.pause()
     }
 

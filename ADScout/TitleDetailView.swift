@@ -556,8 +556,11 @@ struct TitleDetailView: View {
                     ForEach(Array(item.episodes.enumerated()), id: \.element.id) { ix, ep in
                         let watched = downloadedWatched(item.type, item.season, item.tmdbId, ep.name, ix, item.episodes.count)
                         Button("Play \(ep.name)") {
-                            player.play(queue: VaultQueueBuilder.localQueue(store: store, item: item),
-                                        startingAt: ix)
+                            let itemQueue = VaultQueueBuilder.localQueue(store: store, item: item)
+                            let queue = VaultQueueBuilder.fullQueue(store: store, local: local, pc: pcVaultItems)
+                            let start = itemQueue.indices.contains(ix)
+                                ? (VaultQueueBuilder.index(of: itemQueue[ix], in: queue) ?? ix) : ix
+                            player.play(queue: queue, startingAt: start)
                             player.showPlayer = true
                         }
                         .accessibilityLabel("Play \(ep.name). \(store.vaultProgressText(forKey: "local:\(item.id):\(ep.file)"))" + (watched ? " Watched." : ""))
@@ -571,8 +574,11 @@ struct TitleDetailView: View {
                     ForEach(Array(item.episodes.enumerated()), id: \.element.id) { ix, ep in
                         let watched = downloadedWatched(item.type, item.season, item.tmdbId, ep.name, ix, item.episodes.count)
                         Button("Play \(ep.name)") {
-                            player.play(queue: VaultQueueBuilder.pcQueue(store: store, item: item),
-                                        startingAt: ix)
+                            let itemQueue = VaultQueueBuilder.pcQueue(store: store, item: item)
+                            let queue = VaultQueueBuilder.fullQueue(store: store, local: local, pc: pcVaultItems)
+                            let start = itemQueue.indices.contains(ix)
+                                ? (VaultQueueBuilder.index(of: itemQueue[ix], in: queue) ?? ix) : ix
+                            player.play(queue: queue, startingAt: start)
                             player.showPlayer = true
                         }
                         .accessibilityLabel("Play \(ep.name), streamed from your PC. \(store.vaultProgressText(forKey: "pc:\(item.id):\(ep.id)"))" + (watched ? " Watched." : ""))
@@ -599,7 +605,8 @@ struct TitleDetailView: View {
     /// "Start where I am" (2.6): one row over this
     /// title's downloaded episodes — resume the episode
     /// in progress, or play the next unwatched one — and
-    /// the rest of that season queues behind it.
+    /// everything after it queues behind it, across
+    /// seasons (2.7.4).
     @ViewBuilder
     private var downloadedResumeSection: some View {
         let local = store.vaultLocal.filter { $0.tmdbId == ref.tmdbId }

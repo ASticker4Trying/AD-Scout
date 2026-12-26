@@ -80,6 +80,49 @@ enum VaultQueueBuilder {
         return pairs.sorted { $0.season < $1.season }.map { $0.queue }
     }
 
+    /// One flat queue for a whole title (2.7.4): the
+    /// per-season queues concatenated in season order.
+    /// This is the queue playback uses now, so an
+    /// episode ending rolls straight into the next
+    /// season instead of stopping at the season's end.
+    static func fullQueue(store: ScoutStore, local: [VaultLocalItem], pc: [VaultLibraryItem]) -> [VaultPlayable] {
+        flattened(queues(store: store, local: local, pc: pc))
+    }
+
+    /// Flatten per-season queues into one (2.7.4),
+    /// dropping a later duplicate of an episode already
+    /// present: when the same episode sits on the phone
+    /// AND the PC, the copy earlier in queue order —
+    /// the local file — is the one that plays.
+    static func flattened(_ queues: [[VaultPlayable]]) -> [VaultPlayable] {
+        var seen = Set<String>()
+        var flat: [VaultPlayable] = []
+        for queue in queues {
+            for playable in queue {
+                if let season = playable.season, playable.tmdbId > 0 {
+                    let key = "t\(playable.tmdbId)-s\(season)-e\(playable.episodeNumber)"
+                    if !seen.insert(key).inserted { continue }
+                }
+                flat.append(playable)
+            }
+        }
+        return flat
+    }
+
+    /// Where a playable sits in a (possibly flattened)
+    /// queue (2.7.4): by its own position key, or — when
+    /// flattening kept the other device's copy of the
+    /// same episode — by season and episode number.
+    static func index(of target: VaultPlayable, in queue: [VaultPlayable]) -> Int? {
+        if let ix = queue.firstIndex(where: { $0.positionKey == target.positionKey }) {
+            return ix
+        }
+        guard target.tmdbId > 0, let season = target.season else { return nil }
+        return queue.firstIndex {
+            $0.tmdbId == target.tmdbId && $0.season == season && $0.episodeNumber == target.episodeNumber
+        }
+    }
+
     /// Where he is in a playable (2.6), from the shared
     /// watched store.
     static func playableWatched(_ playable: VaultPlayable, store: ScoutStore) -> Bool {
@@ -105,23 +148,61 @@ enum VaultQueueBuilder {
     /// The resume spot across a title's queues (2.6): the
     /// earliest in-progress episode wins; if nothing is
     /// in progress, the earliest unwatched episode; if
-    /// everything is watched, nil.
+    /// everything is watched, nil. Since 2.7.4 the spot
+    /// for a TV episode carries the title's whole
+    /// flattened queue (see spot(for:)), so resuming
+    /// rolls across seasons like any other playback.
     static func resumeSpot(store: ScoutStore, queues: [[VaultPlayable]]) -> ResumeSpot? {
-        var firstFresh: ResumeSpot?
+        var firstFresh: VaultPlayable?
         for queue in queues {
-            for (ix, playable) in queue.enumerated() {
+            for playable in queue {
                 let pos = store.vaultPosition(forKey: playable.positionKey)
                 let dur = store.vaultDurations[playable.positionKey] ?? 0
                 if pos > 5 && (dur <= 0 || pos < dur - 10) {
-                    return ResumeSpot(queue: queue, index: ix, isResume: true,
-                                      minutesLeft: dur > 0 ? max(1, Int((dur - pos) / 60)) : nil)
+                    return spot(for: playable, store: store, isResume: true,
+                                minutesLeft: dur > 0 ? max(1, Int((dur - pos) / 60)) : nil,
+                                queues: queues)
                 }
                 if firstFresh == nil && !playableWatched(playable, store: store) {
-                    firstFresh = ResumeSpot(queue: queue, index: ix, isResume: false, minutesLeft: nil)
+                    firstFresh = playable
                 }
             }
         }
-        return firstFresh
+        guard let firstFresh else { return nil }
+        return spot(for: firstFresh, store: store, isResume: false, minutesLeft: nil, queues: queues)
+    }
+
+    /// The ResumeSpot for one chosen episode (2.7.4):
+    /// TV episodes get the title's flattened queue
+    /// behind them; movies keep their single-item
+    /// queue, exactly as before.
+    private static func spot(for target: VaultPlayable, store: ScoutStore, isResume: Bool,
+                             minutesLeft: Int?, queues: [[VaultPlayable]]) -> ResumeSpot {
+        guard target.mediaType == "tv" else {
+            let queue = queues.first { q in q.contains { $0.positionKey == target.positionKey } } ?? [target]
+            return ResumeSpot(queue: queue,
+                              index: index(of: target, in: queue) ?? 0,
+                              isResume: isResume, minutesLeft: minutesLeft)
+        }
+        let flat = flattened(queues)
+        let ix = index(of: target, in: flat) ?? 0
+        // Flattening may have kept the OTHER device's
+        // copy of this episode (the local file wins over
+        // the PC stream). If the progress lives under
+        // the chosen copy's key and the kept copy has
+        // none, carry the progress over so the resume
+        // still lands mid-episode.
+        if flat.indices.contains(ix), flat[ix].positionKey != target.positionKey {
+            let twinKey = flat[ix].positionKey
+            let targetPos = store.vaultPosition(forKey: target.positionKey)
+            if targetPos > 5, store.vaultPosition(forKey: twinKey) <= 5 {
+                store.setVaultPosition(targetPos, forKey: twinKey)
+                if let dur = store.vaultDurations[target.positionKey] {
+                    store.setVaultDuration(dur, forKey: twinKey)
+                }
+            }
+        }
+        return ResumeSpot(queue: flat, index: ix, isResume: isResume, minutesLeft: minutesLeft)
     }
 
     /// "Friends — Season 5 · 12 minutes left" for a
@@ -914,6 +995,27 @@ struct LibrarySeasonView: View {
         return entry?.title ?? fallbackTitle
     }
 
+    /// The whole title's flat queue (2.7.4), so an
+    /// episode picked on this page rolls into the next
+    /// season: this entry's show group, rebuilt from
+    /// the same local + PC items the Library groups.
+    /// Falls back to the entry's own queue if the group
+    /// can't be found.
+    private func titleQueue(for entry: VaultSeasonEntry) -> [VaultPlayable] {
+        let groups = vaultShowGroups(local: store.vaultLocal, pc: pcItems)
+        let group = groups.first { g in
+            if let item = entry.local { return g.localItems.contains { $0.id == item.id } }
+            if let item = entry.pc { return g.pcItems.contains { $0.id == item.id } }
+            return false
+        }
+        guard let group else {
+            if let item = entry.local { return VaultQueueBuilder.localQueue(store: store, item: item) }
+            if let item = entry.pc { return VaultQueueBuilder.pcQueue(store: store, item: item) }
+            return []
+        }
+        return VaultQueueBuilder.fullQueue(store: store, local: group.localItems, pc: group.pcItems)
+    }
+
     private func headerDetail(_ entry: VaultSeasonEntry) -> String {
         var parts: [String] = [entry.isLocal ? "On this iPhone" : "On my PC"]
         parts.append(entry.episodeCount == 1 ? "1 episode" : "\(entry.episodeCount) episodes")
@@ -938,8 +1040,11 @@ struct LibrarySeasonView: View {
                     watched: state.watched,
                     onToggleWatched: state.toggle
                 ) {
-                    player.play(queue: VaultQueueBuilder.localQueue(store: store, item: item),
-                                startingAt: ix)
+                    let itemQueue = VaultQueueBuilder.localQueue(store: store, item: item)
+                    let queue = titleQueue(for: entry)
+                    let start = itemQueue.indices.contains(ix)
+                        ? (VaultQueueBuilder.index(of: itemQueue[ix], in: queue) ?? ix) : ix
+                    player.play(queue: queue, startingAt: start)
                     player.showPlayer = true
                 }
                 .swipeActions(edge: .trailing) {
@@ -959,8 +1064,11 @@ struct LibrarySeasonView: View {
                     watched: state.watched,
                     onToggleWatched: state.toggle
                 ) {
-                    player.play(queue: VaultQueueBuilder.pcQueue(store: store, item: item),
-                                startingAt: ix)
+                    let itemQueue = VaultQueueBuilder.pcQueue(store: store, item: item)
+                    let queue = titleQueue(for: entry)
+                    let start = itemQueue.indices.contains(ix)
+                        ? (VaultQueueBuilder.index(of: itemQueue[ix], in: queue) ?? ix) : ix
+                    player.play(queue: queue, startingAt: start)
                     player.showPlayer = true
                 }
                 .swipeActions(edge: .trailing) {
