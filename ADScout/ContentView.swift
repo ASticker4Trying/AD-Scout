@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var store: ScoutStore
     @EnvironmentObject private var player: VaultPlayer
+    @EnvironmentObject private var vaultSession: VaultSessionMonitor
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection = 0
 
@@ -71,6 +72,11 @@ struct ContentView: View {
         }
         .task {
             player.attach(store: store)
+            // Vault session health check (2.7.5): probe
+            // the sign-in on launch, in parallel with the
+            // rest of startup — an expired session puts
+            // its banner on Home and is announced once.
+            Task { await vaultSession.probeNow() }
             // Restore last session's queue, paused (2.5).
             player.restoreFromStore()
             if store.didRecoverFromBackup {

@@ -118,8 +118,23 @@ struct BridgeClient {
     }
 
     func vaultLibrary() async throws -> [VaultLibraryItem] {
-        let response: VaultLibraryResponse = try await get(path: "/adscout/vault-library", queryItems: [])
-        return response.items
+        try await vaultLibraryCached().items
+    }
+
+    /// The bridge's cached library index (2.7.5): the
+    /// same items as /adscout/vault-library, but served
+    /// from the bridge's own refreshed cache so the
+    /// Library's polls are cheap, with the stamp of the
+    /// bridge's last refresh. A bridge that predates the
+    /// endpoint answers 404, and the plain library route
+    /// — the same data, uncached — stands in for it.
+    func vaultLibraryCached() async throws -> VaultLibraryCachedResponse {
+        do {
+            return try await get(path: "/adscout/vault-library-cached", queryItems: [])
+        } catch BridgeError.http(404) {
+            let response: VaultLibraryResponse = try await get(path: "/adscout/vault-library", queryItems: [])
+            return VaultLibraryCachedResponse(items: response.items, cachedAt: 0)
+        }
     }
 
     /// Vault session check (2.7.3): pings the bridge's

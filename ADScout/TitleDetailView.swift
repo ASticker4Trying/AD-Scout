@@ -508,7 +508,7 @@ struct TitleDetailView: View {
             ForEach(vaultGroups(vault.versions)) { group in
                 Section(group.header) {
                     ForEach(group.versions) { version in
-                        vaultRow(version)
+                        vaultRow(version, isPreferred: isPreferredVersion(version, in: group))
                     }
                 }
             }
@@ -520,7 +520,17 @@ struct TitleDetailView: View {
         }
     }
 
-    private func vaultRow(_ version: VaultVersion) -> some View {
+    /// Whether this version is the one his AD track
+    /// preference picks (2.7.5): the toggle is on, the
+    /// group offers more than one track, and this is the
+    /// preferred one. Single-version groups are never
+    /// marked — there was no choice to make.
+    private func isPreferredVersion(_ version: VaultVersion, in group: VaultGroup) -> Bool {
+        guard group.versions.count > 1 else { return false }
+        return store.preferredVaultVersion(in: group.versions)?.id == version.id
+    }
+
+    private func vaultRow(_ version: VaultVersion, isPreferred: Bool = false) -> some View {
         Group {
             if let url = URL(string: version.url) {
                 NavigationLink {
@@ -535,9 +545,9 @@ struct TitleDetailView: View {
                         )
                     )
                 } label: {
-                    vaultRowLabel(version)
+                    vaultRowLabel(version, isPreferred: isPreferred)
                 }
-                .accessibilityLabel("Open \(version.label) in the Audio Vault browser. Downloads stay inside Yapbuster.")
+                .accessibilityLabel("Open \(version.label) in the Audio Vault browser. Downloads stay inside Yapbuster." + (isPreferred ? " This is your preferred track." : ""))
             } else {
                 Text(version.label)
             }
@@ -684,18 +694,31 @@ struct TitleDetailView: View {
     /// Splits the bridge's version list into seasons,
     /// keeping the bridge's order within and across
     /// groups. Falls back to one unlabelled group when no
-    /// label names a season.
+    /// label names a season. With the AD track preference
+    /// on (2.7.5), the preferred track's version moves to
+    /// the front of its group; with it off — or no
+    /// version carrying the preferred track — the order
+    /// is exactly the bridge's, as before.
     private func vaultGroups(_ versions: [VaultVersion]) -> [VaultGroup] {
-        guard versions.contains(where: { vaultSeason(of: $0.label) != nil }) else {
-            return [VaultGroup(season: nil, versions: versions)]
+        var groups: [VaultGroup]
+        if versions.contains(where: { vaultSeason(of: $0.label) != nil }) {
+            groups = []
+            for version in versions {
+                let season = vaultSeason(of: version.label)
+                if let index = groups.firstIndex(where: { $0.season == season }) {
+                    groups[index].versions.append(version)
+                } else {
+                    groups.append(VaultGroup(season: season, versions: [version]))
+                }
+            }
+        } else {
+            groups = [VaultGroup(season: nil, versions: versions)]
         }
-        var groups: [VaultGroup] = []
-        for version in versions {
-            let season = vaultSeason(of: version.label)
-            if let index = groups.firstIndex(where: { $0.season == season }) {
-                groups[index].versions.append(version)
-            } else {
-                groups.append(VaultGroup(season: season, versions: [version]))
+        for index in groups.indices where groups[index].versions.count > 1 {
+            if let preferred = store.preferredVaultVersion(in: groups[index].versions),
+               let at = groups[index].versions.firstIndex(where: { $0.id == preferred.id }), at > 0 {
+                groups[index].versions.remove(at: at)
+                groups[index].versions.insert(preferred, at: 0)
             }
         }
         return groups
@@ -711,18 +734,27 @@ struct TitleDetailView: View {
     /// One Audio Vault version row: the version label plus
     /// a Download cue. At accessibility text sizes the cue
     /// drops below the label instead of squeezing beside it.
+    /// The preferred track (2.7.5) carries a gold line
+    /// under its label, so which track will play is plain
+    /// before anything is downloaded.
     @ViewBuilder
-    private func vaultRowLabel(_ version: VaultVersion) -> some View {
-        if dynamicTypeSize >= .accessibility1 {
-            VStack(alignment: .leading, spacing: 2) {
+    private func vaultRowLabel(_ version: VaultVersion, isPreferred: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if dynamicTypeSize >= .accessibility1 {
                 Text(version.label)
                 downloadCue
+            } else {
+                HStack {
+                    Text(version.label)
+                    Spacer()
+                    downloadCue
+                }
             }
-        } else {
-            HStack {
-                Text(version.label)
-                Spacer()
-                downloadCue
+            if isPreferred {
+                Text("Your preferred track")
+                    .font(.footnote)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Theme.gold)
             }
         }
     }

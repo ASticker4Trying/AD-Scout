@@ -25,11 +25,13 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         CFBundleName: Yapbuster
-        CFBundleShortVersionString: "2.7.4"
-        CFBundleVersion: "26"
+        CFBundleShortVersionString: "2.7.5"
+        CFBundleVersion: "27"
         LSApplicationQueriesSchemes:
           - stremio
         ITSAppUsesNonExemptEncryption: false
+        NSMicrophoneUsageDescription: Yapbuster uses the microphone only while you dictate a search, after you tap the Dictate button.
+        NSSpeechRecognitionUsageDescription: Yapbuster uses speech recognition when you dictate a search, so you can say a title instead of typing it.
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
@@ -46,8 +48,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kita.adscout
         PRODUCT_NAME: Yapbuster
-        MARKETING_VERSION: "2.7.4"
-        CURRENT_PROJECT_VERSION: "26"
+        MARKETING_VERSION: "2.7.5"
+        CURRENT_PROJECT_VERSION: "27"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1"

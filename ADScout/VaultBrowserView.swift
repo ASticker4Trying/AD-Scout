@@ -27,6 +27,7 @@ struct VaultBrowserView: View {
 
     @EnvironmentObject private var store: ScoutStore
     @EnvironmentObject private var downloads: VaultDownloadCenter
+    @EnvironmentObject private var vaultSession: VaultSessionMonitor
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = VaultBrowserModel()
 
@@ -53,7 +54,7 @@ struct VaultBrowserView: View {
             }
         }
         .task {
-            model.attach(store: store, context: context, startURL: startURL)
+            model.attach(store: store, context: context, startURL: startURL, monitor: vaultSession)
         }
         .alert("Vault sign-in needed", isPresented: $model.showSignInAlert) {
             Button("OK", role: .cancel) {}
@@ -118,13 +119,16 @@ final class VaultBrowserModel: ObservableObject {
     private var store: ScoutStore?
     private var context: VaultContext?
     private var startURL: URL?
+    private var monitor: VaultSessionMonitor?
     private var sawLogin = false
     private var retriedAfterLogin = false
 
-    func attach(store: ScoutStore, context: VaultContext, startURL: URL) {
+    func attach(store: ScoutStore, context: VaultContext, startURL: URL,
+                monitor: VaultSessionMonitor? = nil) {
         self.store = store
         self.context = context
         self.startURL = startURL
+        self.monitor = monitor
     }
 
     func bind(webView: WKWebView) {
@@ -154,6 +158,15 @@ final class VaultBrowserModel: ObservableObject {
             sawLogin = true
             statusText = "Sign in to Audio Vault. After you sign in, the download starts again on its own."
             return
+        }
+        // A page that isn't the login page, after the
+        // vault showed us one (or while the monitor
+        // thinks the session is dead): he has just signed
+        // in — re-probe so Home's banner clears and the
+        // session state is fresh for the next send
+        // (2.7.5).
+        if sawLogin || monitor?.state == .expired {
+            Task { await monitor?.probeNow() }
         }
         if sawLogin, !retriedAfterLogin, let startURL {
             retriedAfterLogin = true
@@ -189,11 +202,22 @@ final class VaultBrowserModel: ObservableObject {
     /// failure, 2026-12-21). The session counts as alive
     /// only when the web view still holds a vault cookie
     /// AND the bridge answers its vault-library ping.
+    /// Since 2.7.5 the health check's authenticated probe
+    /// (VaultSessionMonitor) also gets a say: a positive
+    /// "expired" verdict from the vault itself stops the
+    /// send before it starts. A probe that couldn't get
+    /// an answer (unknown) doesn't block — the cookie and
+    /// bridge checks above remain the gate then.
     func vaultSessionOK() async -> Bool {
         guard let store else { return false }
         let cookie = await cookieHeader()
         guard !cookie.isEmpty else { return false }
-        return await store.client.vaultSessionAlive()
+        guard await store.client.vaultSessionAlive() else { return false }
+        if let monitor {
+            let probed = await monitor.probeNow()
+            if probed == .expired { return false }
+        }
+        return true
     }
 
     /// Sends the download to the PC bridge. Returns

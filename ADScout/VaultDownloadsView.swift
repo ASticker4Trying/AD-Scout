@@ -235,6 +235,26 @@ enum VaultQueueBuilder {
         let bytes = item.episodes.reduce(Int64(0)) { $0 + Int64($1.size) }
         return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
+
+    /// The raw byte count of a phone download (2.7.5),
+    /// for the Downloads manager's totals.
+    static func localBytes(store: ScoutStore, item: VaultLocalItem) -> Int64 {
+        var bytes: Int64 = 0
+        for ep in item.episodes {
+            let url = store.vaultLocalFileURL(item: item, episode: ep)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+               let size = attrs[.size] as? NSNumber {
+                bytes += size.int64Value
+            }
+        }
+        return bytes
+    }
+
+    /// The raw byte count of a PC item (2.7.5), from the
+    /// bridge's per-episode sizes.
+    static func pcBytes(item: VaultLibraryItem) -> Int64 {
+        item.episodes.reduce(Int64(0)) { $0 + Int64($1.size) }
+    }
 }
 
 /// Playback progress as a fraction (2.7), for the
@@ -480,6 +500,19 @@ struct VaultDownloadsView: View {
 
             browseByPlaceSection
 
+            // The stale-library honesty line (2.7.5):
+            // the PC can't be reached and the list on
+            // screen is the phone's last copy — say so,
+            // with the time that copy was fetched.
+            if pcFailed, let stamp = store.vaultLibraryCachedAt, !store.vaultLibraryCache.isEmpty {
+                Section {
+                    Text("Couldn't reach the PC — showing your library as of \(stamp.formatted(date: .abbreviated, time: .shortened)).")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Couldn't reach the PC. Showing your library as of \(stamp.formatted(date: .complete, time: .shortened)).")
+                }
+            }
+
             if !downloads.active.isEmpty {
                 Section("Downloading to this iPhone") {
                     ForEach(downloads.active) { entry in
@@ -529,6 +562,12 @@ struct VaultDownloadsView: View {
                     Label("Settings", systemImage: "gear")
                 }
             }
+            ToolbarItem(placement: .topBarLeading) {
+                // Voice search for the Library filter
+                // (2.7.5): the filter is live, so the
+                // dictated words narrow the list at once.
+                DictationButton(text: $libraryQuery, accessibilityName: "Dictate library search")
+            }
         }
         .task {
             // New-described badges (2.7.3): fetched in
@@ -549,6 +588,14 @@ struct VaultDownloadsView: View {
         .refreshable { await refreshPC() }
         .searchable(text: $libraryQuery, prompt: "Search downloads")
         .onAppear {
+            // Instant Library (2.7.5): render the phone's
+            // last copy of the PC library immediately;
+            // the poll below refreshes it in the
+            // background and the fresh list swaps in.
+            if pcItems.isEmpty && !store.vaultLibraryCache.isEmpty {
+                pcItems = store.vaultLibraryCache
+                pcReached = true
+            }
             // Back from a show: land on its row again.
             if let lastOpenedGroup { focusedGroup = lastOpenedGroup }
         }
@@ -621,6 +668,19 @@ struct VaultDownloadsView: View {
                 }
             }
             .accessibilityLabel("On this iPhone. \(localHubSubtitle).")
+
+            NavigationLink {
+                DownloadsManagerView()
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Manage downloads")
+                        .font(.headline)
+                    Text("Storage used, delete by show or season, and auto-delete for finished episodes.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityLabel("Manage downloads. Storage used, delete by show or season, and auto-delete settings.")
         }
     }
 
@@ -758,6 +818,9 @@ struct VaultDownloadsView: View {
             pcItems = items
             pcReached = true
             pcFailed = false
+            // File the fresh copy for the next opening
+            // (2.7.5).
+            store.noteVaultLibrary(items)
         } catch {
             pcFailed = true
         }
@@ -827,6 +890,7 @@ struct LibraryShowView: View {
             while !Task.isCancelled {
                 if let items = try? await store.client.vaultLibrary() {
                     pcItems = items
+                    store.noteVaultLibrary(items)
                 }
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
             }
@@ -969,6 +1033,7 @@ struct LibrarySeasonView: View {
             while !Task.isCancelled {
                 if let items = try? await store.client.vaultLibrary() {
                     pcItems = items
+                    store.noteVaultLibrary(items)
                 }
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
             }
@@ -1077,6 +1142,7 @@ struct LibrarySeasonView: View {
                             try? await store.client.vaultDeleteEpisode(id: item.id, ep: ep.id)
                             if let items = try? await store.client.vaultLibrary() {
                                 pcItems = items
+                                store.noteVaultLibrary(items)
                             }
                         }
                     }
@@ -1316,6 +1382,13 @@ struct LibraryPlaceView: View {
             if source == .pc { await refreshPC() }
         }
         .onAppear {
+            // Instant Library (2.7.5): the PC page also
+            // opens on the phone's last copy, refreshed
+            // by its poll.
+            if source == .pc && pcItems.isEmpty && !store.vaultLibraryCache.isEmpty {
+                pcItems = store.vaultLibraryCache
+                pcReached = true
+            }
             // Back from a show: land on its row again,
             // same as the front page.
             if let lastOpenedGroup { focusedGroup = lastOpenedGroup }
@@ -1482,6 +1555,7 @@ struct LibraryPlaceView: View {
             pcItems = items
             pcReached = true
             pcFailed = false
+            store.noteVaultLibrary(items)
         } catch {
             pcFailed = true
         }

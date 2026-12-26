@@ -105,13 +105,20 @@ struct SettingsView: View {
                     }
                     .accessibilityLabel("Default playback speed")
                     .onChange(of: store.defaultRate) { _, _ in store.save() }
-                    Picker("Skip length", selection: $store.skipSeconds) {
-                        ForEach([10, 15, 30, 45, 60], id: \.self) { value in
+                    Picker("Forward skip", selection: $store.skipForwardSeconds) {
+                        ForEach([10, 15, 30, 45, 60, 90], id: \.self) { value in
                             Text("\(value) seconds").tag(value)
                         }
                     }
-                    .accessibilityLabel("Skip length, seconds")
-                    .onChange(of: store.skipSeconds) { _, _ in store.save() }
+                    .accessibilityLabel("Forward skip length, seconds")
+                    .onChange(of: store.skipForwardSeconds) { _, _ in store.save() }
+                    Picker("Back skip", selection: $store.skipBackSeconds) {
+                        ForEach([10, 15, 30, 45, 60, 90], id: \.self) { value in
+                            Text("\(value) seconds").tag(value)
+                        }
+                    }
+                    .accessibilityLabel("Back skip length, seconds")
+                    .onChange(of: store.skipBackSeconds) { _, _ in store.save() }
                     Picker("Between episodes", selection: $store.countdownSeconds) {
                         Text("Play next right away").tag(0)
                         ForEach([3, 5, 10], id: \.self) { value in
@@ -123,7 +130,25 @@ struct SettingsView: View {
                 } header: {
                     Text("Playback")
                 } footer: {
-                    Text("Default speed applies to titles that don't have a remembered speed of their own. Skip length drives the player buttons and your AirPods squeezes. The countdown is the beat between episodes when one finishes.")
+                    Text("Default speed applies to titles that don't have a remembered speed of their own. The skip lengths drive the player buttons and your AirPods squeezes: a double-squeeze jumps forward, a triple-squeeze jumps back. The countdown is the beat between episodes when one finishes.")
+                }
+
+                Section {
+                    Toggle("Prefer my AD track", isOn: $store.adTrackPreferenceOn)
+                        .accessibilityLabel("Prefer my audio description track")
+                        .onChange(of: store.adTrackPreferenceOn) { _, _ in store.save() }
+                    Picker("Preferred track", selection: $store.adTrackPreference) {
+                        ForEach(ADTrack.all, id: \.self) { track in
+                            Text(track).tag(track)
+                        }
+                    }
+                    .accessibilityLabel("Preferred audio description track")
+                    .disabled(!store.adTrackPreferenceOn)
+                    .onChange(of: store.adTrackPreference) { _, _ in store.save() }
+                } header: {
+                    Text("Audio description track")
+                } footer: {
+                    Text("Audio Vault versions come in US, UK, and text-to-speech (TTS) tracks. With this on, a title that offers more than one track puts your preferred one first on its page and marks it as your preferred track. With it off, or when a title doesn't offer your track, versions list exactly as they do today.")
                 }
 
                 Section {
@@ -149,8 +174,8 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("Yapbuster 2.7.4 (build 26)")
-                        .accessibilityLabel("Yapbuster version 2.7.4, build 26")
+                    Text("Yapbuster 2.7.5 (build 27)")
+                        .accessibilityLabel("Yapbuster version 2.7.5, build 27")
                 } header: {
                     Text("About")
                 }

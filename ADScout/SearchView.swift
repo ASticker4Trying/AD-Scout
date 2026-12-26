@@ -37,6 +37,10 @@ struct SearchView: View {
                         .frame(minHeight: 44)
                         .padding(.horizontal, 8)
                         .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || isSearching)
+                    DictationButton(text: $query, accessibilityName: "Dictate a movie or show title") {
+                        runSearch()
+                    }
+                    .frame(minHeight: 44)
                 }
                 .padding(.horizontal)
                 .padding(.top, 8)

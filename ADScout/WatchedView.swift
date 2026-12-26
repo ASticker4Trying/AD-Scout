@@ -33,6 +33,15 @@ struct WatchedView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink {
+                        HistoryView()
+                    } label: {
+                        Label("Watch history", systemImage: "clock.arrow.circlepath")
+                    }
+                    .accessibilityLabel("Watch history. Everything the player has played to the end, most recent first.")
+                }
+
                 if !store.watched.isEmpty {
                     Picker("Sort order", selection: $sortAlpha) {
                         Text("Order added").tag(false)

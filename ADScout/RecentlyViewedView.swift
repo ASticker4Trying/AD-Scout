@@ -66,6 +66,14 @@ struct RecentlyViewedView: View {
         .navigationTitle("Recently viewed")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "Search your history")
+        .toolbar {
+            // Voice search for the history filter (2.7.5):
+            // the filter is live, so the dictated words
+            // narrow the list as soon as they land.
+            ToolbarItem(placement: .topBarTrailing) {
+                DictationButton(text: $searchText, accessibilityName: "Dictate history search")
+            }
+        }
         .onAppear { restoreRowFocus() }
         .onChange(of: store.lastOpenedTitleID) { _, newValue in
             // A title just opened from here (2.6):

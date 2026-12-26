@@ -72,6 +72,33 @@ final class ScoutStore: ObservableObject {
     @Published var defaultRate: Double = 1.0
     @Published var skipSeconds: Int = 30
     @Published var countdownSeconds: Int = 5
+    /// Separate forward/back skip lengths (2.7.5): the
+    /// old single `skipSeconds` became the pair. On first
+    /// load of a pre-2.7.5 snapshot both are seeded from
+    /// `skipSeconds`, so the length he had picked carries
+    /// over to both directions instead of resetting.
+    /// `skipSeconds` stays in the snapshot and is written
+    /// back as the forward value, for older builds' sake.
+    @Published var skipForwardSeconds: Int = 30
+    @Published var skipBackSeconds: Int = 30
+    /// AD track preference (2.7.5), as a toggle per
+    /// Kita's amendment: off (the default) is today's
+    /// behavior exactly; on, the title page puts the
+    /// preferred track's version first and marks it.
+    @Published var adTrackPreferenceOn: Bool = false
+    @Published var adTrackPreference: String = "US"
+    /// Auto-delete finished phone downloads (2.7.5),
+    /// the Downloads manager's toggle. Default off.
+    @Published var autoDeleteWatched: Bool = false
+    /// The Watch history (2.7.5): finished plays, newest
+    /// first, capped at 200.
+    @Published var watchHistory: [HistoryEntry] = []
+    /// The last vault library the bridge served (2.7.5),
+    /// kept on the phone so the Library opens instantly
+    /// on this copy and refreshes behind it; the stamp
+    /// is when this copy was fetched.
+    @Published var vaultLibraryCache: [VaultLibraryItem] = []
+    @Published var vaultLibraryCachedAt: Date?
     /// The player's last queue (2.5), restored paused
     /// on relaunch. Nil = nothing to restore.
     @Published var vaultSession: VaultSession?
@@ -133,6 +160,14 @@ final class ScoutStore: ObservableObject {
         var skipSeconds: Int = 30
         var countdownSeconds: Int = 5
         var vaultSession: VaultSession?
+        var skipForwardSeconds: Int?
+        var skipBackSeconds: Int?
+        var adTrackPreferenceOn: Bool = false
+        var adTrackPreference: String = "US"
+        var autoDeleteWatched: Bool = false
+        var watchHistory: [HistoryEntry] = []
+        var vaultLibraryCache: [VaultLibraryItem] = []
+        var vaultLibraryCachedAt: Date?
 
         enum CodingKeys: String, CodingKey {
             case watchlist, watched, hits, seasonCache, popular, newly, bridgeURL, bridgeKey
@@ -140,6 +175,8 @@ final class ScoutStore: ObservableObject {
             case backgroundChecksDefaulted, seededTitlesDone
             case myServices, region, recentlyViewed, recentSearches, vaultPositions, vaultLocal, vaultDurations, vaultRates
             case defaultRate, skipSeconds, countdownSeconds, vaultSession
+            case skipForwardSeconds, skipBackSeconds, adTrackPreferenceOn, adTrackPreference
+            case autoDeleteWatched, watchHistory, vaultLibraryCache, vaultLibraryCachedAt
         }
 
         init() {}
@@ -170,6 +207,14 @@ final class ScoutStore: ObservableObject {
             countdownSeconds = try c.decodeIfPresent(Int.self, forKey: .countdownSeconds) ?? 5
             vaultSession = try c.decodeIfPresent(VaultSession.self, forKey: .vaultSession)
             vaultLocal = try c.decodeIfPresent([VaultLocalItem].self, forKey: .vaultLocal) ?? []
+            skipForwardSeconds = try c.decodeIfPresent(Int.self, forKey: .skipForwardSeconds)
+            skipBackSeconds = try c.decodeIfPresent(Int.self, forKey: .skipBackSeconds)
+            adTrackPreferenceOn = try c.decodeIfPresent(Bool.self, forKey: .adTrackPreferenceOn) ?? false
+            adTrackPreference = try c.decodeIfPresent(String.self, forKey: .adTrackPreference) ?? "US"
+            autoDeleteWatched = try c.decodeIfPresent(Bool.self, forKey: .autoDeleteWatched) ?? false
+            watchHistory = try c.decodeIfPresent([HistoryEntry].self, forKey: .watchHistory) ?? []
+            vaultLibraryCache = try c.decodeIfPresent([VaultLibraryItem].self, forKey: .vaultLibraryCache) ?? []
+            vaultLibraryCachedAt = try c.decodeIfPresent(Date.self, forKey: .vaultLibraryCachedAt)
         }
     }
 
@@ -240,6 +285,16 @@ final class ScoutStore: ObservableObject {
         skipSeconds = snap.skipSeconds
         countdownSeconds = snap.countdownSeconds
         vaultSession = snap.vaultSession
+        // 2.7.5: a snapshot that predates the split seeds
+        // both directions from the single old length.
+        skipForwardSeconds = snap.skipForwardSeconds ?? snap.skipSeconds
+        skipBackSeconds = snap.skipBackSeconds ?? snap.skipSeconds
+        adTrackPreferenceOn = snap.adTrackPreferenceOn
+        adTrackPreference = snap.adTrackPreference
+        autoDeleteWatched = snap.autoDeleteWatched
+        watchHistory = snap.watchHistory
+        vaultLibraryCache = snap.vaultLibraryCache
+        vaultLibraryCachedAt = snap.vaultLibraryCachedAt
     }
 
     // MARK: - Data safety (2.5)
@@ -326,9 +381,17 @@ final class ScoutStore: ObservableObject {
         snap.vaultLocal = vaultLocal
         snap.vaultRates = vaultRates
         snap.defaultRate = defaultRate
-        snap.skipSeconds = skipSeconds
+        snap.skipSeconds = skipForwardSeconds
         snap.countdownSeconds = countdownSeconds
         snap.vaultSession = vaultSession
+        snap.skipForwardSeconds = skipForwardSeconds
+        snap.skipBackSeconds = skipBackSeconds
+        snap.adTrackPreferenceOn = adTrackPreferenceOn
+        snap.adTrackPreference = adTrackPreference
+        snap.autoDeleteWatched = autoDeleteWatched
+        snap.watchHistory = watchHistory
+        snap.vaultLibraryCache = vaultLibraryCache
+        snap.vaultLibraryCachedAt = vaultLibraryCachedAt
         return snap
     }
 
@@ -585,6 +648,86 @@ final class ScoutStore: ObservableObject {
         guard pos > 0, dur > 0, pos < dur - 5 else { return "" }
         let left = max(1, Int((dur - pos) / 60))
         return "\(left) minute\(left == 1 ? "" : "s") left"
+    }
+
+    // MARK: - Watch history (2.7.5)
+
+    /// Records a finished play. A repeat finish of the
+    /// same playable within ten minutes (the end-of-item
+    /// signal and a Next tap can both report one finish)
+    /// refreshes the top entry instead of duplicating it.
+    func recordWatchHistory(_ playable: VaultPlayable) {
+        let entry = HistoryEntry(item: VaultSessionItem(playable), date: Date())
+        if let first = watchHistory.first,
+           first.item.positionKey == playable.positionKey,
+           Date().timeIntervalSince(first.date) < 600 {
+            watchHistory[0] = entry
+        } else {
+            watchHistory.insert(entry, at: 0)
+        }
+        if watchHistory.count > 200 {
+            watchHistory = Array(watchHistory.prefix(200))
+        }
+        save()
+    }
+
+    func removeWatchHistory(id: String) {
+        watchHistory.removeAll { $0.id == id }
+        save()
+    }
+
+    func clearWatchHistory() {
+        watchHistory = []
+        save()
+    }
+
+    // MARK: - Auto-delete finished downloads (2.7.5)
+
+    /// The Downloads manager's toggle, applied by the
+    /// player when a LOCAL download plays to its natural
+    /// end: the file goes through the same removal path
+    /// as a hand delete (file, position, and duration all
+    /// cleared). PC items and part-watched files are
+    /// never touched — the player only calls this from
+    /// its item-ended path, and only local keys parse.
+    func autoDeleteLocalIfNeeded(positionKey: String) {
+        guard autoDeleteWatched else { return }
+        guard positionKey.hasPrefix("local:") else { return }
+        let rest = positionKey.dropFirst("local:".count)
+        guard let separator = rest.firstIndex(of: ":") else { return }
+        let itemId = String(rest[..<separator])
+        let file = String(rest[rest.index(after: separator)...])
+        guard let item = vaultLocal.first(where: { $0.id == itemId }),
+              let episode = item.episodes.first(where: { $0.file == file }) else { return }
+        removeVaultLocalEpisode(item: item, episode: episode)
+    }
+
+    // MARK: - Vault library cache (2.7.5)
+
+    /// Stores the library the bridge just served, so the
+    /// next Library opening renders this copy instantly
+    /// while a fresh one loads behind it. The stamp moves
+    /// on every successful fetch; the snapshot is only
+    /// rewritten when the library itself changed, so the
+    /// 15-second Library poll doesn't churn the file.
+    func noteVaultLibrary(_ items: [VaultLibraryItem]) {
+        let changed = items.map { $0.id } != vaultLibraryCache.map { $0.id }
+            || items.reduce(0) { $0 + $1.episodes.count }
+                != vaultLibraryCache.reduce(0) { $0 + $1.episodes.count }
+        vaultLibraryCache = items
+        vaultLibraryCachedAt = Date()
+        if changed { save() }
+    }
+
+    // MARK: - AD track preference (2.7.5)
+
+    /// The version his standing preference picks out of
+    /// a title's Vault versions, or nil when the toggle
+    /// is off or no version carries the preferred track —
+    /// both of which mean today's behavior, untouched.
+    func preferredVaultVersion(in versions: [VaultVersion]) -> VaultVersion? {
+        guard adTrackPreferenceOn else { return nil }
+        return versions.first { ADTrack.kind(ofLabel: $0.label) == adTrackPreference }
     }
 
     private func recordRecent(_ verdict: TitleVerdict) {

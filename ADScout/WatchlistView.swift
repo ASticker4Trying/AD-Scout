@@ -19,6 +19,29 @@ struct WatchlistView: View {
     var body: some View {
         NavigationStack {
             List {
+                // Watchlist news (2.7.5): the transitions
+                // the checks have caught — a title gaining
+                // AD or landing in the Vault — newest
+                // first. Opening a title here clears it
+                // from the news, the same as opening it
+                // from Home's "New for you".
+                if !store.hits.isEmpty {
+                    Section("Watchlist news") {
+                        ForEach(store.hits) { hit in
+                            NavigationLink(value: hit.ref) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(hit.title)
+                                        .font(.headline)
+                                    Text(hit.reason)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityLabel("\(hit.title). \(hit.reason).")
+                        }
+                    }
+                }
+
                 if store.watchlist.isEmpty {
                     Text("Nothing on your watchlist yet. Open a title and tap “Add to watchlist” — Yapbuster will keep an eye on it and flag it here and on Home when audio description shows up.")
                         .foregroundStyle(.secondary)
@@ -56,6 +79,12 @@ struct WatchlistView: View {
                     .onDelete { offsets in
                         deleteEntries(at: offsets)
                     }
+                }
+
+                Section {
+                    Text("Checks run when you open the app and when you tap Check now. If background checks are on in Settings, iOS also lets the app check from time to time — there's no live alert the moment a title changes.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
             .yapScreen()

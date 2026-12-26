@@ -176,6 +176,13 @@ struct TitleVerdict: Codable, Equatable {
     /// Shows only, e.g. "Returning Series" or "Ended".
     /// Null for movies and when the bridge doesn't know.
     var showStatus: String?
+    /// Movie runtime in minutes and TMDB genre names
+    /// (2.7.5): additive/optional — bridges older than
+    /// 2.7.5 omit both, and verdicts cached before then
+    /// decode with nil / empty. Surprise me's filters
+    /// read these.
+    var runtime: Int?
+    var genres: [String] = []
     var adp: ADPInfo = ADPInfo()
     var vault: VaultInfo = VaultInfo()
     var stremio: StremioInfo = StremioInfo()
@@ -196,12 +203,15 @@ struct TitleVerdict: Codable, Equatable {
         self.overview = ""
         self.showStatus = nil
         self.providers = nil
+        self.runtime = nil
+        self.genres = []
     }
 
     enum CodingKeys: String, CodingKey {
         case tmdbId, type, title, year, imdbId, seasons, overview, showStatus
         case adp, vault, stremio, providers
         case posterPath, backdropPath
+        case runtime, genres
     }
 
     init(from decoder: Decoder) throws {
@@ -220,6 +230,8 @@ struct TitleVerdict: Codable, Equatable {
         providers = try c.decodeIfPresent(RegionProviders.self, forKey: .providers)
         posterPath = try c.decodeIfPresent(String.self, forKey: .posterPath)
         backdropPath = try c.decodeIfPresent(String.self, forKey: .backdropPath)
+        runtime = try c.decodeIfPresent(Int.self, forKey: .runtime)
+        genres = try c.decodeIfPresent([String].self, forKey: .genres) ?? []
     }
 
     var ref: TitleRef {
@@ -976,4 +988,59 @@ struct VaultLocalItem: Codable, Identifiable, Equatable {
     var tmdbId: Int?
     var addedAt: Double = 0
     var episodes: [VaultLocalEpisode] = []
+}
+
+// MARK: - 2.7.5 additions
+
+/// The described-track family a Vault version label
+/// names — "Season 4 (2021) US", "UK", "TTS" — read off
+/// the label text, the same labels the title page groups
+/// versions by. A heuristic over the bridge's label
+/// shapes: TTS is checked first because it is spelled
+/// out, then UK, then US.
+enum ADTrack {
+    static let all = ["US", "UK", "TTS"]
+
+    static func kind(ofLabel label: String) -> String? {
+        let upper = label.uppercased()
+        if upper.contains("TTS") { return "TTS" }
+        if upper.contains(" UK") || upper.contains("(UK)") || upper.hasSuffix("UK") { return "UK" }
+        if upper.contains(" US") || upper.contains("(US)") || upper.hasSuffix("US") { return "US" }
+        return nil
+    }
+}
+
+/// One finished play (2.7.5), for the Watch history:
+/// the playable's saved shape — enough to rebuild it
+/// and play it again from the beginning — plus when it
+/// finished. Recorded by the player at the same moment
+/// it ticks the watched state. Capped at the most
+/// recent 200 in the store.
+struct HistoryEntry: Codable, Identifiable {
+    var item: VaultSessionItem
+    var date: Date
+
+    var id: String { item.positionKey + "|" + String(date.timeIntervalSince1970) }
+}
+
+/// The bridge's cached vault-library index (2.7.5):
+/// the same items as /adscout/vault-library, served
+/// from the bridge's own refreshed cache, with the
+/// epoch-milliseconds stamp of that refresh.
+struct VaultLibraryCachedResponse: Codable {
+    var items: [VaultLibraryItem] = []
+    var cachedAt: Double = 0
+
+    enum CodingKeys: String, CodingKey { case items, cachedAt }
+
+    init(items: [VaultLibraryItem], cachedAt: Double) {
+        self.items = items
+        self.cachedAt = cachedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decodeIfPresent([VaultLibraryItem].self, forKey: .items) ?? []
+        cachedAt = try c.decodeIfPresent(Double.self, forKey: .cachedAt) ?? 0
+    }
 }

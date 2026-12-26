@@ -431,6 +431,13 @@ final class VaultPlayer: ObservableObject {
     /// checklist edits, so player and watchlist never
     /// disagree.
     private func markCurrentWatched() {
+        // Watch history (2.7.5): every finish the player
+        // reports lands in the history — including plays
+        // with no TMDB id, which the watched-state sync
+        // below has to skip.
+        if let playable = current {
+            store?.recordWatchHistory(playable)
+        }
         guard let playable = current, playable.tmdbId > 0, let store else { return }
         if playable.mediaType == "movie" {
             store.setVaultMovieWatched(tmdbId: playable.tmdbId, type: playable.mediaType,
@@ -451,6 +458,15 @@ final class VaultPlayer: ObservableObject {
             store?.setVaultPosition(duration, forKey: key)
         }
         markCurrentWatched()
+        // Auto-delete (2.7.5): only here, on the natural
+        // end — a Next tap is not a finish, and the store
+        // method itself refuses anything but a local
+        // download with the toggle on.
+        if let key = current?.positionKey, key.hasPrefix("local:"),
+           store?.autoDeleteWatched == true {
+            store?.autoDeleteLocalIfNeeded(positionKey: key)
+            AppLog.post("auto-delete checked finished download: \(key)", store: store)
+        }
         if sleepAtEpisodeEnd {
             sleepAtEpisodeEnd = false
             isPlaying = false
@@ -851,35 +867,39 @@ final class VaultPlayer: ObservableObject {
         // the AirPods double-squeeze arrives as
         // nextTrackCommand — 2.2 never registered it at
         // all, which is why squeezing did nothing. The
-        // mapping: double-squeeze = skip forward 30,
-        // triple-squeeze = back 30 (NOT episode jumps —
+        // mapping: double-squeeze = skip forward,
+        // triple-squeeze = skip back (NOT episode jumps —
         // episodes auto-advance at the end on their own,
         // and the player screen keeps its Next Episode
-        // button).
+        // button). The two lengths are his Settings
+        // picks since 2.7.5 (30 and 30 by default); the
+        // preferredIntervals are read once here, at
+        // install, as the system's hint — the commands
+        // themselves always use the current settings.
         center.nextTrackCommand.isEnabled = true
         center.nextTrackCommand.addTarget { [weak self] _ in
             AppLog.post("remote next (skip forward)", store: self?.store)
-            Task { @MainActor in self?.skip(by: Double(self?.store?.skipSeconds ?? 30)) }
+            Task { @MainActor in self?.skip(by: Double(self?.store?.skipForwardSeconds ?? 30)) }
             return .success
         }
         center.previousTrackCommand.isEnabled = true
         center.previousTrackCommand.addTarget { [weak self] _ in
             AppLog.post("remote previous (skip back)", store: self?.store)
-            Task { @MainActor in self?.skip(by: -Double(self?.store?.skipSeconds ?? 30)) }
+            Task { @MainActor in self?.skip(by: -Double(self?.store?.skipBackSeconds ?? 30)) }
             return .success
         }
         center.skipForwardCommand.isEnabled = true
-        center.skipForwardCommand.preferredIntervals = [30]
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: store?.skipForwardSeconds ?? 30)]
         center.skipForwardCommand.addTarget { [weak self] _ in
             AppLog.post("remote skip forward", store: self?.store)
-            Task { @MainActor in self?.skip(by: Double(self?.store?.skipSeconds ?? 30)) }
+            Task { @MainActor in self?.skip(by: Double(self?.store?.skipForwardSeconds ?? 30)) }
             return .success
         }
         center.skipBackwardCommand.isEnabled = true
-        center.skipBackwardCommand.preferredIntervals = [30]
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: store?.skipBackSeconds ?? 30)]
         center.skipBackwardCommand.addTarget { [weak self] _ in
             AppLog.post("remote skip back", store: self?.store)
-            Task { @MainActor in self?.skip(by: -Double(self?.store?.skipSeconds ?? 30)) }
+            Task { @MainActor in self?.skip(by: -Double(self?.store?.skipBackSeconds ?? 30)) }
             return .success
         }
         center.changePlaybackPositionCommand.isEnabled = true
@@ -964,9 +984,9 @@ struct VaultNowPlayingView: View {
                 }
                 Section {
                     Button {
-                        player.skip(by: -Double(store.skipSeconds))
+                        player.skip(by: -Double(store.skipBackSeconds))
                     } label: {
-                        Label("Back \(store.skipSeconds) seconds", systemImage: "gobackward.30")
+                        Label("Back \(store.skipBackSeconds) seconds", systemImage: "gobackward.\(store.skipBackSeconds)")
                     }
                     Button {
                         player.toggle()
@@ -993,9 +1013,9 @@ struct VaultNowPlayingView: View {
                     }
                     .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                     Button {
-                        player.skip(by: Double(store.skipSeconds))
+                        player.skip(by: Double(store.skipForwardSeconds))
                     } label: {
-                        Label("Forward \(store.skipSeconds) seconds", systemImage: "goforward.30")
+                        Label("Forward \(store.skipForwardSeconds) seconds", systemImage: "goforward.\(store.skipForwardSeconds)")
                     }
                     if player.index > 0 {
                         Button {

@@ -5,6 +5,7 @@ struct ADScoutApp: App {
     @StateObject private var store = ScoutStore()
     @StateObject private var player = VaultPlayer()
     @StateObject private var downloads = VaultDownloadCenter()
+    @StateObject private var vaultSession = VaultSessionMonitor()
 
     init() {
         BackgroundCheck.registerHandler()
@@ -16,6 +17,7 @@ struct ADScoutApp: App {
                 .environmentObject(store)
                 .environmentObject(player)
                 .environmentObject(downloads)
+                .environmentObject(vaultSession)
                 // The video-store-at-night dressing (2.7):
                 // the app lives in its dark theme, gold is
                 // the tint (tab selection, controls), and

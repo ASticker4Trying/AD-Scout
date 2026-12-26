@@ -3,7 +3,11 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject private var store: ScoutStore
     @EnvironmentObject private var player: VaultPlayer
+    @EnvironmentObject private var vaultSession: VaultSessionMonitor
     @State private var query = ""
+    /// The "New in the Vault" rows (2.7.5): the newest
+    /// additions to his own library, loaded on appear.
+    @State private var newInVault: [VaultLibraryItem] = []
     var goSearch: (String) -> Void
     var goLibrary: () -> Void = {}
 
@@ -25,6 +29,28 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             List {
+                // The expired-session banner (2.7.5):
+                // shown only while the health check says
+                // the Vault sign-in is dead — never when
+                // healthy — and the button opens the vault
+                // browser for a fresh sign-in.
+                if vaultSession.state == .expired {
+                    Section {
+                        Text("Your Audio Vault sign-in has expired")
+                            .font(.headline)
+                        Text("Vault downloads and sends won't work until you sign in again.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        NavigationLink {
+                            VaultBrowserView(startURL: VaultSessionMonitor.vaultHome,
+                                             context: VaultContext(title: "Audio Vault", type: "movie", season: nil, label: "", tmdbId: nil))
+                        } label: {
+                            Label("Sign in to Audio Vault again", systemImage: "person.crop.circle.badge.exclamationmark")
+                        }
+                        .accessibilityLabel("Sign in to Audio Vault again")
+                    }
+                }
+
                 Section {
                     TextField("Movie or show title", text: $query)
                         .textInputAutocapitalization(.words)
@@ -35,6 +61,9 @@ struct HomeView: View {
                         submitSearch()
                     }
                     .accessibilityLabel("Search for \(query)")
+                    DictationButton(text: $query, accessibilityName: "Dictate a movie or show title") {
+                        submitSearch()
+                    }
                 } header: {
                     Text("Find audio description")
                 }
@@ -92,6 +121,19 @@ struct HomeView: View {
                     }
                     .accessibilityLabel("Recently viewed. Re-open the last titles you checked, with their verdicts and when you last checked them.")
 
+                    NavigationLink {
+                        SurpriseView()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Surprise me")
+                                .font(.headline)
+                            Text("Deal a random movie from your Audio Vault library, by runtime and genre.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityLabel("Surprise me. Deal a random movie from your Audio Vault library.")
+
                     if player.current != nil {
                         Button {
                             player.showPlayer = true
@@ -145,6 +187,34 @@ struct HomeView: View {
                     }
                 } header: {
                     Text("New for you")
+                }
+
+                // "New in the Vault" (2.7.5): the most
+                // recent additions to his own vault
+                // library. The bridge's library index
+                // stamps every item with addedAt (epoch
+                // milliseconds, written when the vault job
+                // landed it); newest first, top ten. A
+                // title with a TMDB id opens its title
+                // page, like tapping it anywhere else; one
+                // without goes to the Library.
+                if !newInVault.isEmpty {
+                    Section("New in the Vault") {
+                        ForEach(newInVault) { item in
+                            if let tmdbId = item.tmdbId, tmdbId > 0 {
+                                NavigationLink(value: TitleRef(tmdbId: tmdbId, type: item.type, title: item.title)) {
+                                    newInVaultRow(item)
+                                }
+                            } else {
+                                Button {
+                                    goLibrary()
+                                } label: {
+                                    newInVaultRow(item)
+                                }
+                                .accessibilityLabel("\(item.title). In the Vault. Opens the Library.")
+                            }
+                        }
+                    }
                 }
 
                 if !shownContinue.isEmpty {
@@ -292,6 +362,54 @@ struct HomeView: View {
         goSearch(trimmed)
     }
 
+    /// One "New in the Vault" row (2.7.5): the title, its
+    /// AD verdict when the verdict cache has one (a
+    /// cached title verdict carries the full wording),
+    /// and when the bridge added it.
+    @ViewBuilder
+    private func newInVaultRow(_ item: VaultLibraryItem) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(item.title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            Text(newInVaultVerdictLine(item))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if item.addedAt > 0 {
+                Text("Added \(newInVaultAddedDate(item).formatted(date: .abbreviated, time: .omitted))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func newInVaultVerdictLine(_ item: VaultLibraryItem) -> String {
+        if let tmdbId = item.tmdbId,
+           let verdict = store.cachedVerdict(tmdbId: tmdbId, type: item.type) {
+            return verdict.summaryLine
+        }
+        return "On Audio Vault"
+    }
+
+    /// The bridge stamps addedAt in epoch milliseconds
+    /// (its index is JavaScript-side); anything small
+    /// enough to be seconds is read as seconds.
+    private func newInVaultAddedDate(_ item: VaultLibraryItem) -> Date {
+        item.addedAt > 1e11
+            ? Date(timeIntervalSince1970: item.addedAt / 1000)
+            : Date(timeIntervalSince1970: item.addedAt)
+    }
+
+    /// Loads the "New in the Vault" rows (2.7.5) from the
+    /// bridge library and files the fresh copy into the
+    /// store's on-device cache on the way.
+    private func loadNewInVault() async {
+        guard let library = try? await store.client.vaultLibrary() else { return }
+        store.noteVaultLibrary(library)
+        newInVault = Array(library.sorted { $0.addedAt > $1.addedAt }.prefix(10))
+    }
+
     /// Refreshes the per-appearance snapshots. Hits merge
     /// rather than replace (F6): fresh hits are added, but
     /// a hit cleared by opening its title stays listed for
@@ -361,6 +479,7 @@ struct HomeView: View {
     private func refreshOnAppear() {
         refreshSnapshots()
         Task { await loadNetflixRows() }
+        Task { await loadNewInVault() }
     }
 
     private func refreshSnapshots() {
